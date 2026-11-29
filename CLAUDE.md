@@ -3,6 +3,34 @@
 Read this first in every session. Keep it up to date: tick TODOs, log new decisions and
 assumptions (with dates) as work progresses.
 
+## Session start: TPU machine checklist (for coding agents)
+
+At the start of every session, check whether you are running ON an ECE661 TPU machine:
+`/mnt/group` exists, `/dev/vfio` or `/dev/accel*` is present, or the hostname starts with `ece661-`.
+If so, the machine is temporary (its disk is wiped when the session ends), so:
+
+1. If `~/dff_env.sh` does not exist, or `~/venv-dff/bin/python` is missing, run
+   `bash scripts/tpu/setup.sh` from the repo root without asking. It is idempotent and only
+   touches local disk plus caches in `/mnt/group`. If it fails, show the error and stop.
+2. Run `source ~/dff_env.sh` before any `python -m src...` command (each Bash call is a fresh
+   shell, so prefix commands: `source ~/dff_env.sh && python -m src.train ...`).
+3. If no smoke test has passed on this machine yet in this session, run
+   `bash scripts/tpu/run_phase2.sh --smoke` before any long training run.
+4. Start long jobs (`run_phase2.sh` without `--smoke`, or any training longer than a few
+   minutes) inside tmux so they survive disconnects:
+   `tmux new -d -s train "source ~/dff_env.sh && bash scripts/tpu/run_phase2.sh 2>&1 | tee -a /mnt/group/outputs/logs/run_phase2_console.log"`
+   then check progress with `tail` on that log. Tell the user the tmux session name.
+5. When runs finish, `bash scripts/tpu/collect_results.sh` copies the small result files into
+   `outputs/`. Commit/push only when the user asks.
+
+Ask the user first (these cost the group's TPU budget or are irreversible):
+- `ece661 compute start ...` / reserving hours, `ece661 compute stop ...`, `touch /tmp/ece661-busy`.
+- Deleting anything under `/mnt/group` (zip cache, outputs, checkpoints).
+- Re-running `src.data.scan` / `src.data.split` (changes the committed manifests).
+
+Not on a TPU machine (e.g. the Windows laptop): do NOT run `scripts/tpu/*`; use the normal
+commands below.
+
 ## Project goal
 
 Build a clean, reproducible PyTorch pipeline for **binary deepfake detection** on the
@@ -276,3 +304,14 @@ measures how much the processing shortcut contributes.
   compare/collect ignore smoke_* experiments; TPU detection prefers torch_xla.device().
   Whole flow tested on CPU with a stand-in bucket (setup, smoke, full run, resume, collect);
   NOT yet run on a real TPU.
+- 2026-11-29: First real TPU session (course VM: Ubuntu 22.04, Python 3.10, user eric_chen).
+  Fixes to scripts/tpu/setup.sh: (1) python3.10-venv was missing → a broken venv (no pip) is now
+  detected and rebuilt, apt runs non-interactively; (2) torch/torchvision are installed from the
+  CPU wheel index first — PyPI's Linux torch pulls ~3 GB of NVIDIA CUDA libs useless on TPU; pip
+  output no longer hidden; (3) Python must be 3.10–3.12 (libtpu 0.0.21 has no 3.13 wheels);
+  (4) `import torch_xla` failed with KeyError: 'ACCELERATOR_TYPE' because the VM's GCE `tpu-env`
+  metadata lacks that field → setup.sh / ~/dff_env.sh now set torch_xla's env-var override:
+  TPU_SKIP_MDS_QUERY=1, TPU_ACCELERATOR_TYPE=v6e-1 (or the `accelerator-type` metadata value),
+  TPU_WORKER_ID=0, TPU_WORKER_HOSTNAMES=localhost, TPU_PROCESS_BOUNDS=1,1,1,
+  TPU_CHIPS_PER_PROCESS_BOUNDS=1,1,1. Any Python on the TPU VM must run with these set
+  (`source ~/dff_env.sh`).
