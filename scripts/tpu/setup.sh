@@ -7,9 +7,9 @@
 #
 # What it does (the machine's disk is wiped when the session ends, so most steps repeat
 # every session; anything slow is cached in the group bucket):
-#   1. checks the group bucket (/mnt/group) and Python (3.10-3.13 for torch_xla 2.9)
-#   2. creates a virtualenv on local disk and installs requirements-tpu.txt
-#      (pip's download cache lives in the bucket, so later sessions install faster)
+#   1. checks the group bucket (/mnt/group) and Python (3.10-3.12: libtpu 0.0.21 wheels)
+#   2. creates a virtualenv on local disk and installs requirements-tpu.txt (CPU-only torch +
+#      torch_xla[tpu]; ~5 min, with download progress shown)
 #   3. puts the dataset on LOCAL disk: zips are cached in /mnt/group/dff_zips (downloaded
 #      from Hugging Face only the first time), then extracted to ~/dff
 #   4. writes configs/local.yaml and ~/dff_env.sh (venv + DFF_ROOT, DFF_OUTPUT_ROOT, PJRT_DEVICE)
@@ -37,32 +37,47 @@ step "1/5 Checking group bucket and Python"
 [ -d "$GROUP_DIR" ] || die "$GROUP_DIR not found. Checkpoints must go to the group bucket (machine disk is deleted)."
 touch "$GROUP_DIR/.dff_write_test" 2>/dev/null && rm -f "$GROUP_DIR/.dff_write_test" \
   || die "$GROUP_DIR is not writable."
-mkdir -p "$ZIP_CACHE" "$OUTPUT_ROOT" "$GROUP_DIR/cache/pip"
+mkdir -p "$ZIP_CACHE" "$OUTPUT_ROOT"
 command -v "$PYTHON" >/dev/null || die "$PYTHON not found."
 PYV="$("$PYTHON" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
 case "$PYV" in
-  3.10|3.11|3.12|3.13) echo "Python $PYV OK" ;;
-  *) die "Python $PYV: torch_xla 2.9 needs 3.10-3.13. Set PYTHON=python3.12 (or similar)." ;;
+  3.10|3.11|3.12) echo "Python $PYV OK" ;;
+  *) die "Python $PYV: torch_xla 2.9 with libtpu 0.0.21 needs 3.10-3.12. Set PYTHON=python3.10 (or 3.11/3.12)." ;;
 esac
 df -h "$HOME" | tail -1 | awk '{print "Local disk free: " $4 " (dataset needs ~5 GB)"}'
 
 # --------------------------------------------------------------------------- 2. venv
 step "2/5 Python environment ($VENV)"
-if [ ! -x "$VENV/bin/python" ]; then
-  if ! "$PYTHON" -m venv "$VENV" 2>/dev/null; then
-    echo "python venv module missing; installing python${PYV}-venv (needs sudo)"
-    sudo apt-get update -qq && sudo apt-get install -y -qq "python${PYV}-venv" \
+# A venv without pip is broken (e.g. an earlier attempt failed because python3-venv was missing).
+if [ -d "$VENV" ] && [ ! -x "$VENV/bin/pip" ]; then
+  echo "Removing incomplete virtualenv at $VENV"
+  rm -rf "$VENV"
+fi
+if [ ! -x "$VENV/bin/pip" ]; then
+  if ! "$PYTHON" -c "import ensurepip" 2>/dev/null; then
+    echo "python venv support missing; installing python${PYV}-venv (needs sudo)"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq \
+      && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "python${PYV}-venv" \
       || die "Could not install python${PYV}-venv."
-    "$PYTHON" -m venv "$VENV"
   fi
+  "$PYTHON" -m venv "$VENV" || die "Could not create virtualenv at $VENV"
 fi
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
 REQ_HASH="$(cat requirements-tpu.txt requirements-base.txt | sha256sum | cut -c1-16)"
 if [ "$(cat "$VENV/.req_hash" 2>/dev/null || true)" != "$REQ_HASH" ]; then
-  export PIP_CACHE_DIR="$GROUP_DIR/cache/pip"
-  python -m pip install -q --upgrade pip
-  python -m pip install -q -r requirements-tpu.txt
+  python -m pip install --upgrade pip --disable-pip-version-check
+  # CPU-only torch/torchvision first: the TPU backend comes from torch_xla, and the default
+  # PyPI torch for Linux pulls ~3 GB of NVIDIA CUDA libraries that a TPU machine never uses.
+  TORCH_PIN="$(grep -E '^torch==' requirements-tpu.txt)"
+  TV_PIN="$(grep -E '^torchvision==' requirements-tpu.txt)"
+  echo "Installing $TORCH_PIN $TV_PIN (CPU build, ~200 MB) ..."
+  python -m pip install --disable-pip-version-check "$TORCH_PIN" "$TV_PIN" \
+      --index-url https://download.pytorch.org/whl/cpu \
+    || { echo "CPU wheel index unreachable; falling back to PyPI (large download)";
+         python -m pip install --disable-pip-version-check "$TORCH_PIN" "$TV_PIN"; }
+  echo "Installing torch_xla[tpu] and the remaining requirements ..."
+  python -m pip install --disable-pip-version-check -r requirements-tpu.txt
   echo "$REQ_HASH" > "$VENV/.req_hash"
 else
   echo "Requirements already installed."
