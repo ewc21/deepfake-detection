@@ -12,6 +12,7 @@
 #   --variants "plain harmonize"           which variants (default: both)
 #   --seeds "0 1 2"                        seeds (default: 0 1 2)
 #   --device tpu                           tpu (default) | cuda | mps | cpu | auto
+#   --augment                              Phase 4: train with the augmentation recipe -> augment_<task>[_harmonized]
 #   --smoke                                1 epoch, 512 images/split, faceswap seed 0 -> experiment smoke_tpu
 #   --dry-run                              print what would run, run nothing
 #   anything after --  is passed to src.train, e.g.  -- --model resnet18 --set train.lr=3e-4
@@ -29,6 +30,7 @@ VARIANTS="plain harmonize"
 SEEDS="0 1 2"
 DEVICE="tpu"
 SMOKE=0
+AUG=0
 DRY=0
 EXTRA=()
 
@@ -39,9 +41,10 @@ while [ $# -gt 0 ]; do
     --seeds) SEEDS="$2"; shift 2 ;;
     --device) DEVICE="$2"; shift 2 ;;
     --smoke) SMOKE=1; shift ;;
+    --augment) AUG=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --) shift; EXTRA=("$@"); break ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 2 ;;
   esac
 done
@@ -59,7 +62,8 @@ fi
 
 if [ "$SMOKE" = 1 ]; then
   TASKS="faceswap"; VARIANTS="plain"; SEEDS="0"
-  EXTRA+=(--experiment smoke_tpu --set train.epochs=1 data.subset_per_split=512)
+  SMOKE_EXP="smoke_tpu"; [ "$AUG" = 1 ] && SMOKE_EXP="smoke_tpu_aug"
+  EXTRA+=(--experiment "$SMOKE_EXP" --set train.epochs=1 data.subset_per_split=512)
 fi
 
 finished() {  # finished <experiment> <seed>: true if a run with metrics.json exists
@@ -67,8 +71,9 @@ finished() {  # finished <experiment> <seed>: true if a run with metrics.json ex
 }
 
 experiment_name() {  # mirrors src.config.finalize_experiment_name
-  if [ "$SMOKE" = 1 ]; then echo "smoke_tpu"; return; fi
-  if [ "$2" = "harmonize" ]; then echo "baseline_$1_harmonized"; else echo "baseline_$1"; fi
+  if [ "$SMOKE" = 1 ]; then echo "$SMOKE_EXP"; return; fi
+  local prefix="baseline"; [ "$AUG" = 1 ] && prefix="augment"
+  if [ "$2" = "harmonize" ]; then echo "${prefix}_$1_harmonized"; else echo "${prefix}_$1"; fi
 }
 
 declare -a DONE_EXPS=()
@@ -79,6 +84,7 @@ for task in $TASKS; do
     exp="$(experiment_name "$task" "$variant")"
     flags=(--task "$task" --device "$DEVICE")
     [ "$variant" = "harmonize" ] && flags+=(--harmonize)
+    [ "$AUG" = 1 ] && flags+=(--augment)
     for seed in $SEEDS; do
       if [ "$SMOKE" = 0 ] && finished "$exp" "$seed"; then
         echo "[skip] $exp seed $seed (finished run exists)"

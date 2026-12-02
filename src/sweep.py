@@ -7,7 +7,7 @@ cross-task generalization). Resumable at the level of single conditions.
     python -m src.sweep --suite robustness --runs-root /mnt/group/outputs --num-workers 8
 
 Suites are defined in configs/eval_suites.yaml. Runs are found under --runs-root
-(default $DFF_OUTPUT_ROOT, else outputs/): experiments named baseline_*, newest run per seed,
+(default $DFF_OUTPUT_ROOT, else outputs/): experiments named baseline_* or augment_*, newest run per seed,
 which must contain metrics.json, config.yaml and checkpoints/best.pt.
 
 Per run it writes
@@ -33,7 +33,7 @@ import pandas as pd
 import torch
 import yaml
 
-from .config import load_eval_suites
+from .config import is_augmented, is_harmonized, load_eval_suites
 from .data.transforms import condition_name
 from .device import resolve_device
 from .engine import load_split, make_loader, predict
@@ -44,6 +44,7 @@ from .seed import set_seed
 
 log = logging.getLogger("sweep")
 SUITES = ("robustness", "generalization")
+EXPERIMENT_PREFIXES = ("baseline_", "augment_")  # Phase 2 baselines and Phase 4 augmented models
 
 
 def load_suites(path: Path | None = None) -> dict:
@@ -71,7 +72,7 @@ def suite_conditions(suite: str, suites: dict, train_task: str) -> list[dict]:
 def find_runs(runs_root: Path, experiments: list[str] | None, seeds: list[int] | None) -> list[Path]:
     """Newest finished run (with a checkpoint) per (experiment, seed)."""
     found: dict[tuple[str, int], Path] = {}
-    exp_dirs = sorted(p for p in runs_root.glob("baseline_*") if p.is_dir())
+    exp_dirs = sorted(p for p in runs_root.iterdir() if p.is_dir() and p.name.startswith(EXPERIMENT_PREFIXES))
     if experiments:
         exp_dirs = [p for p in exp_dirs if p.name in set(experiments)]
         missing = set(experiments) - {p.name for p in exp_dirs}
@@ -121,7 +122,7 @@ def sweep_run(run: Path, suite: str, suites: dict, root: Path, ctx, num_workers:
     model.load_state_dict(state["model"])
     model.to(ctx.device)
     thr = cfg["eval"]["threshold"]
-    harmonized = bool((cfg["data"].get("harmonize_real") or {}).get("enabled", False))
+    harmonized, augmented = is_harmonized(cfg), is_augmented(cfg)
     log.info("[run] %s/%s: %d/%d conditions to do", run.parent.name, run.name, len(todo),
              len(todo) + len(done))
 
@@ -136,7 +137,8 @@ def sweep_run(run: Path, suite: str, suites: dict, root: Path, ctx, num_workers:
         m = compute_metrics(labels, probs, thr)
         row = {
             "experiment": run.parent.name, "run": run.name, "seed": cfg["seed"],
-            "train_task": cfg["task"], "harmonized": harmonized, "model": state["model_name"],
+            "train_task": cfg["task"], "harmonized": harmonized, "augmented": augmented,
+            "model": state["model_name"],
             "suite": suite, "condition": c["condition"], "eval_task": c["eval_task"],
             "corruption": c["corruption"], "value": c["value"],
             **{k: m[k] for k in ("n", "accuracy", "precision", "recall", "f1", "auroc")},
@@ -166,7 +168,7 @@ def main(argv=None) -> int:
     ap.add_argument("--suite", required=True, choices=SUITES)
     ap.add_argument("--runs-root", default=os.environ.get("DFF_OUTPUT_ROOT", "outputs"),
                     help="Folder with the experiment folders (default: $DFF_OUTPUT_ROOT, else outputs/)")
-    ap.add_argument("--experiments", nargs="*", help="Default: every baseline_* experiment")
+    ap.add_argument("--experiments", nargs="*", help="Default: every baseline_* and augment_* experiment")
     ap.add_argument("--seeds", type=int, nargs="*", help="Default: all seeds found")
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "tpu", "mps", "cpu"])
     ap.add_argument("--num-workers", type=int, default=None, help="DataLoader workers (default: run config)")

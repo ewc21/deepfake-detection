@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from .config import is_augmented, is_harmonized
 from .metrics import HEADLINE_KEYS, mean_std
 from .paths import PROJECT_ROOT
 
@@ -34,11 +35,15 @@ PLOT_METRICS = ("auroc", "accuracy", "f1")
 METRIC_LABELS = {"auroc": "AUROC", "accuracy": "Accuracy @0.5", "f1": "F1 @0.5",
                  "precision": "Precision @0.5", "recall": "Recall @0.5"}
 
-# Validated categorical palette (dataviz reference palette, slots 1-3 pass all-pairs CVD
-# checks on the light surface). Assigned in fixed order to variants, never cycled.
-SERIES_COLORS = ["#2a78d6", "#eb6834", "#1baf7a"]
+# Validated categorical palette (dataviz reference palette; slots 1-3 pass all-pairs CVD checks
+# on the light surface, a 4th slot does not). Up to 4 variants are encoded with TWO channels:
+# color = preprocessing (plain blue / harmonized orange), marker = training
+# (filled circle/square = baseline, hollow triangle/diamond = augmented).
+PREP_COLORS = {False: "#2a78d6", True: "#eb6834"}
+TRAIN_MARKERS = {(False, False): ("o", True), (True, False): ("s", True),
+                 (False, True): ("^", False), (True, True): ("D", False)}  # (harmonized, augmented) -> (marker, filled)
+MAX_VARIANTS = 4
 INK, INK_2, MUTED, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#fcfcfb"
-MARKERS = ["o", "s", "D"]  # secondary encoding: identity is never color alone
 
 
 def _read_run(run_dir: Path) -> dict | None:
@@ -48,10 +53,10 @@ def _read_run(run_dir: Path) -> dict | None:
         return None
     m = json.loads(mfile.read_text(encoding="utf-8"))
     cfg = yaml.safe_load(cfile.read_text(encoding="utf-8")) if cfile.exists() else {}
-    harmonized = bool(((cfg.get("data") or {}).get("harmonize_real") or {}).get("enabled", False))
     row = {
         "experiment": run_dir.parent.name, "run": run_dir.name, "task": m["task"], "model": m["model"],
-        "harmonized": harmonized, "seed": m["seed"], "device": m["device"]["device"],
+        "harmonized": is_harmonized(cfg), "augmented": is_augmented(cfg),
+        "seed": m["seed"], "device": m["device"]["device"],
         "best_epoch": m["best_epoch"], "val_optimal_threshold": m["val_optimal_threshold"],
     }
     row.update({k: m["test"][k] for k in HEADLINE_KEYS})
@@ -59,7 +64,7 @@ def _read_run(run_dir: Path) -> dict | None:
 
 
 def collect_runs(output_root: Path, experiments: list[str] | None, all_runs: bool) -> pd.DataFrame:
-    exp_dirs = sorted(p for p in output_root.iterdir() if p.is_dir() and p.name not in (OUT_NAME, "cache", "logs"))
+    exp_dirs = sorted(p for p in output_root.iterdir() if p.is_dir() and p.name not in (OUT_NAME, "cache", "logs", "robustness", "generalization", "augmentation"))
     if not experiments:  # smoke tests are setup checks, not results
         exp_dirs = [p for p in exp_dirs if not p.name.startswith("smoke")]
     if experiments:
@@ -77,11 +82,13 @@ def collect_runs(output_root: Path, experiments: list[str] | None, all_runs: boo
     return runs.sort_values(["experiment", "seed"]).reset_index(drop=True)
 
 
-def variant_label(model: str, harmonized: bool, multiple_models: bool) -> str:
-    base = model if multiple_models else "plain"
-    if harmonized:
-        return f"{model} + harmonize" if multiple_models else "harmonized"
-    return base
+def variant_label(model: str, harmonized: bool, augmented: bool, multiple_models: bool) -> str:
+    """'plain' | 'harmonized' | 'plain + aug' | 'harmonized + aug' (prefixed by the model name
+    when several architectures are compared)."""
+    label = "harmonized" if harmonized else "plain"
+    if augmented:
+        label += " + aug"
+    return f"{model} {label}" if multiple_models else label
 
 
 def summarise(runs: pd.DataFrame) -> pd.DataFrame:
@@ -89,9 +96,10 @@ def summarise(runs: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for exp, g in runs.groupby("experiment", sort=False):
         first = g.iloc[0]
+        harm, aug = bool(first["harmonized"]), bool(first.get("augmented", False))
         row = {"experiment": exp, "task": first["task"], "model": first["model"],
-               "harmonized": bool(first["harmonized"]),
-               "variant": variant_label(first["model"], bool(first["harmonized"]), multiple_models),
+               "harmonized": harm, "augmented": aug,
+               "variant": variant_label(first["model"], harm, aug, multiple_models),
                "n_seeds": int(g["seed"].nunique()), "seeds": " ".join(map(str, sorted(g["seed"])))}
         for k in HEADLINE_KEYS:
             s = mean_std(g[k].tolist())
@@ -100,7 +108,8 @@ def summarise(runs: pd.DataFrame) -> pd.DataFrame:
     table = pd.DataFrame(rows)
     order = {t: i for i, t in enumerate(TASK_ORDER)}
     table["_t"] = table["task"].map(lambda t: order.get(t, len(order)))
-    return table.sort_values(["_t", "harmonized", "model", "experiment"]).drop(columns="_t").reset_index(drop=True)
+    return table.sort_values(["_t", "augmented", "harmonized", "model", "experiment"]).drop(
+        columns="_t").reset_index(drop=True)
 
 
 def to_markdown(table: pd.DataFrame) -> str:
@@ -124,14 +133,20 @@ def plot(table: pd.DataFrame, path: Path) -> None:
     import matplotlib.pyplot as plt
     import numpy as np
 
-    variants = list(dict.fromkeys(table["variant"]))  # fixed order of first appearance
-    if len(variants) > len(SERIES_COLORS):
-        print(f"[compare] {len(variants)} variants; plotting the first {len(SERIES_COLORS)} "
-              f"(see comparison.md for all): {variants[:len(SERIES_COLORS)]}")
-        variants = variants[:len(SERIES_COLORS)]
+    # fixed order: plain, harmonized, plain + aug, harmonized + aug (table is sorted that way)
+    variants = list(dict.fromkeys(table["variant"]))
+    if len(variants) > MAX_VARIANTS:
+        print(f"[compare] {len(variants)} variants; plotting the first {MAX_VARIANTS} "
+              f"(see comparison.md for all): {variants[:MAX_VARIANTS]}")
+        variants = variants[:MAX_VARIANTS]
+    style = {}
+    for v in variants:
+        r = table[table["variant"] == v].iloc[0]
+        marker, filled = TRAIN_MARKERS[(bool(r["harmonized"]), bool(r["augmented"]))]
+        style[v] = (PREP_COLORS[bool(r["harmonized"])], marker, filled)
     tasks = [t for t in TASK_ORDER if t in set(table["task"])] + sorted(set(table["task"]) - set(TASK_ORDER))
     x = np.arange(len(tasks))
-    offsets = np.linspace(-0.15, 0.15, len(variants)) if len(variants) > 1 else [0.0]
+    offsets = np.linspace(-0.2, 0.2, len(variants)) if len(variants) > 1 else [0.0]
 
     fig, axes = plt.subplots(1, len(PLOT_METRICS), figsize=(4.2 * len(PLOT_METRICS), 3.8))
     fig.patch.set_facecolor(SURFACE)
@@ -148,8 +163,11 @@ def plot(table: pd.DataFrame, path: Path) -> None:
                     es.append(sub.at[task, f"{metric}_std"])
             if not xs:
                 continue
-            ax.errorbar(xs, ys, yerr=es, fmt=MARKERS[vi], ms=8, color=SERIES_COLORS[vi], ecolor=SERIES_COLORS[vi],
-                        elinewidth=2, capsize=4, capthick=2, markeredgecolor=SURFACE, markeredgewidth=2,
+            color, marker, filled = style[variant]
+            ax.errorbar(xs, ys, yerr=es, fmt=marker, ms=8, color=color, ecolor=color,
+                        elinewidth=2, capsize=4, capthick=2,
+                        markerfacecolor=color if filled else SURFACE,
+                        markeredgecolor=SURFACE if filled else color, markeredgewidth=2,
                         label=variant, zorder=3)
             lo = min(lo, min(y - e for y, e in zip(ys, es)))
             hi = max(hi, max(y + e for y, e in zip(ys, es)))

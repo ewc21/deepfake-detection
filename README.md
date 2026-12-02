@@ -178,6 +178,28 @@ bash scripts/tpu/collect_results.sh        # small result files -> outputs/ for 
 - Without the TPU scripts: `python -m src.sweep --suite robustness|generalization` and
   `python -m src.report` (see their `--help`).
 
+### Phase 4 (augmentation training) on the TPU
+
+Retrains all models with random corruptions, then runs the Phase 3/5 evaluation on them.
+
+```bash
+source ~/dff_env.sh && tmux new -s aug
+bash scripts/tpu/run_phase4.sh --smoke        # minutes: 1 augmented epoch on 512 images
+bash scripts/tpu/run_phase4.sh                # 3 tasks x {plain, harmonize} x 3 seeds, then evaluation
+bash scripts/tpu/collect_results.sh
+```
+
+- **Recipe** (`augment:` in `configs/default.yaml`, or `python -m src.train --augment`): with
+  probability 0.5 each training image gets ONE random corruption at a random mild-to-moderate
+  strength (JPEG q30–95, downscale 0.35–1.0, crop 0.7–1.0, blur σ0–2, brightness ×0.7–1.3,
+  noise σ0–10). The two strongest test levels are never seen in training. Val/test are never augmented.
+- Experiments are named `augment_<task>[_harmonized]`; same 10 epochs and settings as the baselines.
+- Resumable like Phases 2/3. Split across two machines with `--variants plain` / `--variants harmonize`.
+- Outputs: `outputs/augmentation/` — `augmentation.md` (clean vs. corrupted, baseline vs. augmented, Δ),
+  `augmentation_{auroc,accuracy}.png` (per-task curves, 4 variants) and `augmentation_tradeoff.png`
+  (clean AUROC vs. mean corrupted AUROC, arrow baseline → augmented). `comparison/` and
+  `generalization/` include the augmented models too.
+
 ## 4. What goes into git
 
 | committed | NOT committed (gitignored) |

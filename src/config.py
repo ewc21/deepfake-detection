@@ -92,11 +92,27 @@ def load_config(
     return finalize_experiment_name(cfg)
 
 
+def is_harmonized(cfg: dict) -> bool:
+    return bool((cfg.get("data", {}).get("harmonize_real") or {}).get("enabled", False))
+
+
+def is_augmented(cfg: dict) -> bool:
+    return bool((cfg.get("augment") or {}).get("enabled", False) or cfg.get("data", {}).get("train_perturbations"))
+
+
 def finalize_experiment_name(cfg: dict) -> dict:
-    """Default experiment name: baseline_<task>[_harmonized]. Call after all overrides."""
+    """Apply the augment preset and set the default experiment name:
+    baseline_<task>[_harmonized], or augment_<task>[_harmonized] with augmentation.
+    Called after all overrides."""
+    aug = cfg.get("augment") or {}
+    if aug.get("enabled") and not cfg["data"].get("train_perturbations"):
+        # deep copy: a shared list would be written to config.yaml as a YAML anchor (&id001)
+        cfg["data"]["train_perturbations"] = [{"name": "one_of", "p": aug["p"],
+                                               "choices": copy.deepcopy(aug["choices"])}]
     if not cfg.get("experiment"):
-        suffix = "_harmonized" if (cfg["data"].get("harmonize_real") or {}).get("enabled") else ""
-        cfg["experiment"] = f"baseline_{cfg['task']}{suffix}"
+        prefix = "augment" if is_augmented(cfg) else "baseline"
+        suffix = "_harmonized" if is_harmonized(cfg) else ""
+        cfg["experiment"] = f"{prefix}_{cfg['task']}{suffix}"
     return cfg
 
 

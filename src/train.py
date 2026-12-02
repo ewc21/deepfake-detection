@@ -4,6 +4,7 @@
     python -m src.train --task text2img --model resnet18 --seeds 0
     python -m src.train --task combined --device cpu --set train.epochs=1 data.subset_per_split=256
     python -m src.train --task faceswap --harmonize     # real images get the fakes' processing
+    python -m src.train --task faceswap --augment       # Phase 4: train with random corruptions
 
 Each seed writes outputs/<experiment>/<timestamp>_s<seed>_<user>/ containing:
   config.yaml, device.json, train.log, history.csv, curves.png,
@@ -67,6 +68,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--seeds", type=int, nargs="+", default=None, help="e.g. --seeds 0 1 2")
     ap.add_argument("--experiment", default=None, help="Output folder name (default baseline_<task>)")
     ap.add_argument("--dataset-root", default=None, help="Overrides DFF_ROOT / configs/local.yaml")
+    ap.add_argument("--augment", action="store_true",
+                    help="Phase 4: train with the corruption recipe in configs/default.yaml (augment:). "
+                         "Default experiment name becomes augment_<task>[_harmonized].")
     ap.add_argument("--harmonize", action="store_true",
                     help="Give real images the fakes' processing (512x512 bicubic + JPEG q75); "
                          "see src/data/harmonize.py. Default experiment name gets '_harmonized'.")
@@ -80,6 +84,8 @@ def build_cfg(args) -> dict:
     overrides = list(args.set)
     if args.harmonize:  # applied before load_config so the default experiment name gets "_harmonized"
         overrides.append("data.harmonize_real.enabled=true")
+    if args.augment:  # Phase 4 recipe from configs/default.yaml -> experiment augment_<task>[...]
+        overrides.append("augment.enabled=true")
     cfg = load_config(args.config, overrides, task=args.task)
     if args.device:
         cfg["device"] = args.device

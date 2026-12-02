@@ -105,6 +105,19 @@ def _scale(img: Image.Image, ref_size: int) -> float:
     return (w * h) ** 0.5 / ref_size
 
 
+@register("one_of")
+class OneOf(Perturbation):
+    """With probability p, apply ONE of `choices` (picked uniformly). Used by the Phase 4
+    augmentation recipe: {name: one_of, p: 0.5, choices: [{name: jpeg, quality: [30, 95]}, ...]}."""
+
+    def __init__(self, choices: list[dict], p: float = 1.0):
+        super().__init__(p, choices=[c["name"] for c in choices])
+        self.choices = build_perturbations(choices)
+
+    def apply(self, img: Image.Image) -> Image.Image:
+        return random.choice(self.choices)(img)
+
+
 @register("jpeg")
 class Jpeg(Perturbation):
     """JPEG re-compression at `quality` (1-100; lower = stronger), in memory."""

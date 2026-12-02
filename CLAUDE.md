@@ -24,6 +24,8 @@ If so, the machine is temporary (its disk is wiped when the session ends), so:
    `outputs/`. Commit/push only when the user asks.
 6. Phase 3/5 evaluation (no training): `bash scripts/tpu/run_phase3.sh --quick` first, then
    `bash scripts/tpu/run_phase3.sh` in tmux (resumable; reads checkpoints from /mnt/group/outputs).
+7. Phase 4 (augmented training + its evaluation): `bash scripts/tpu/run_phase4.sh --smoke` first,
+   then `bash scripts/tpu/run_phase4.sh` in tmux (resumable).
 
 Ask the user first (these cost the group's TPU budget or are irreversible):
 - `ece661 compute start ...` / reserving hours, `ece661 compute stop ...`, `touch /tmp/ece661-busy`.
@@ -113,7 +115,8 @@ src/
   models/factory.py   torchvision backbones with 1-logit head
   data/  download, scan, match, split, dedup, verify, dataset, transforms, harmonize
 scripts/tpu/   setup.sh (session setup), run_phase2.sh (resumable Phase 2 runs),
-               run_phase3.sh (Phase 3+5 sweeps + report), collect_results.sh
+               run_phase3.sh (Phase 3+5 sweeps + report), run_phase4.sh (augmented training
+               + evaluation), collect_results.sh
 tests/         pytest on synthetic data (no dataset needed)
 notebooks/     exploration only
 outputs/       run outputs (only small json/csv/png/yaml/log committed)
@@ -132,7 +135,7 @@ python -m src.data.verify [--hashes]            # local copy vs committed manife
 python -m src.data.scan && python -m src.data.split && python -m src.data.dedup
 
 # train / evaluate
-python -m src.train --task faceswap|text2img|combined [--model resnet18] [--seeds 0 1 2] [--device auto] [--harmonize]
+python -m src.train --task faceswap|text2img|combined [--model resnet18] [--seeds 0 1 2] [--device auto] [--harmonize] [--augment]
 python -m src.evaluate --run outputs/<exp>/<run> [--task inpainting] [--condition "{name: jpeg, quality: 50}"]
 python -m src.aggregate --experiment baseline_faceswap
 python -m src.compare        # all experiments -> outputs/comparison/ (table + dot-plot figure)
@@ -233,6 +236,18 @@ measures how much the processing shortcut contributes.
   5.84 vs 5.85 (512² vs 1024×768), identical blurred-edge profiles. JPEG acts on native 8×8 blocks (not
   rescaled; realistic). Test conditions are deterministic (noise seeded from image content); a
   [low, high] parameter samples per image for Phase 4 training.
+- **Augmentation recipe (Phase 4, decided 2026-12-02)**: `augment:` block in configs/default.yaml,
+  enabled by `--augment` → `data.train_perturbations = [one_of(p=0.5, choices)]`: with prob 0.5 a
+  training image gets ONE corruption chosen uniformly from jpeg q[30,95], downscale [0.35,1.0],
+  center_crop [0.7,1.0], blur σ[0,2], brightness [0.7,1.3], noise σ[0,10], strength uniform in range
+  (≈ test levels 1–3; levels 4–5 never seen in training). Applied after harmonize (reals), before
+  resize; train split only. Same 10 epochs/settings as baselines. Experiments `augment_<task>[_harmonized]`;
+  all 18 runs (3 tasks × plain/harmonized × 3 seeds). Random state comes from Python `random`,
+  seeded per DataLoader worker (seed_worker).
+- **Report variants**: a model = task × preprocessing (plain/harmonized) × training (baseline/augmented).
+  Only 3 palette colors are all-pairs CVD-safe, so 4 variants use two channels: color = preprocessing
+  (blue plain, orange harmonized), style = training (solid/filled = baseline, dashed/hollow = augmented).
+  The Phase 3 figure (robustness_*.png) stays baseline-only (color = task).
 - **Sweeps (Phase 3/5)**: `src/sweep.py` evaluates the newest run per (experiment, seed) that has
   checkpoints/best.pt, with the run's own preprocessing (incl. harmonize). One CSV row per condition
   in `<run>/eval/sweep_<suite>.csv` (written atomically; finished conditions skipped → resumable),
@@ -287,6 +302,71 @@ Caveats:
   metrics): `baseline_combined/20261201-204617_s2_eric_chen/`, `baseline_text2img/20261130-022340_s2_eric_chen/`.
   Ignored by compare/aggregate; safe to `git rm -r`.
 
+## Phase 3 results — robustness (2026-12-02)
+
+All 18 Phase 2 checkpoints × 31 conditions (clean + 6 corruptions × 5 severities), each model on its
+own task's TEST split; TPU, ~2.3 h total (median 13 s/condition; noise 25 s, blur 20 s). Full tables:
+`outputs/robustness/robustness.md`; figures `robustness_auroc.png`, `robustness_accuracy.png`.
+AUROC (mean over 3 seeds; P = plain, H = harmonized) at clean and the strongest levels:
+
+| condition | faceswap P | faceswap H | text2img P | text2img H | combined P | combined H |
+|---|---|---|---|---|---|---|
+| clean | 0.986 | 0.970 | 1.000 | 1.000 | 0.990 | 0.981 |
+| JPEG q50 | 0.918 | 0.955 | 0.999 | 0.999 | 0.937 | 0.965 |
+| JPEG q10 | 0.794 | 0.851 | 0.984 | 0.985 | 0.796 | 0.800 |
+| downscale 0.25 | 0.936 | 0.877 | 0.998 | 0.998 | 0.955 | 0.918 |
+| downscale 0.125 | 0.830 | 0.701 | 0.950 | 0.976 | 0.829 | 0.677 |
+| center crop 0.5 | 0.878 | 0.896 | 0.987 | 0.990 | 0.913 | 0.925 |
+| blur σ2 | 0.925 | 0.823 | 0.998 | 0.998 | 0.952 | 0.893 |
+| blur σ5 | 0.749 | 0.631 | 0.954 | 0.962 | 0.798 | 0.680 |
+| brightness ×0.5 | 0.948 | 0.962 | 0.998 | 0.997 | 0.957 | 0.957 |
+| brightness ×2.0 | 0.908 | 0.875 | 0.988 | 0.989 | 0.931 | 0.896 |
+| noise σ20 | 0.833 | 0.865 | 0.992 | 0.992 | 0.852 | 0.840 |
+| noise σ40 | 0.642 | 0.660 | 0.860 | 0.863 | 0.506 | 0.540 |
+
+Seed std ≤ 0.043 AUROC / 0.059 accuracy (largest at the strongest corruptions).
+
+Findings:
+- text2img detector is robust to nearly everything; only noise σ40 and downscale 0.125 hurt.
+- Face-swap and combined detectors degrade strongly under blur, strong downscaling, noise and JPEG q10;
+  combined plain is at chance under noise σ40.
+- Plain vs. harmonized trade-off: harmonized models are MORE robust to JPEG and light noise
+  (JPEG q50 0.955 vs 0.918) but much MORE fragile to blur/downscale (blur σ3 0.718 vs 0.861; downscale
+  0.125 0.701 vs 0.830). Interpretation (hypothesis): plain models partly read JPEG/processing traces
+  (scrambled by recompression); harmonized models rely on fine blending detail (erased by blur).
+- Error direction (specificity vs. recall @0.5, from tn/fp/fn/tp): noise, JPEG q10 and brightness make
+  FAKES pass as real (e.g. faceswap P recall 0.94 → 0.40 at noise σ20, specificity stays ~0.94) —
+  evasion risk. Blur σ3 / downscale 0.125 make REAL images look fake to faceswap/combined models
+  (specificity 0.93 → 0.30–0.62); the text2img model instead misses blurred/downscaled fakes
+  (recall 0.12–0.58).
+- Accuracy falls much more than AUROC → the fixed 0.5 threshold is miscalibrated under corruption even
+  where ranking survives.
+- Oddity: faceswap P AUROC at JPEG q50 (0.918) < q30 (0.933), consistent in all 3 seeds (q50: 0.928/0.911/
+  0.916; q30: 0.938/0.925/0.937). Possibly related to the fakes' own q75 encoding — unverified.
+
+## Phase 5 results — cross-task generalization (2026-12-02)
+
+Each model on the clean TEST split of every task (same real test images; master split → no leakage).
+`outputs/generalization/generalization.md`. AUROC (mean ± std over 3 seeds); diagonal = in-distribution:
+
+| trained on | faceswap | text2img | combined | inpainting (unseen) |
+|---|---|---|---|---|
+| faceswap plain | **0.986** | 0.617 ± 0.013 | 0.802 ± 0.007 | 0.765 ± 0.006 |
+| faceswap harmonized | **0.970** | 0.377 ± 0.035 | 0.673 ± 0.018 | 0.504 ± 0.010 |
+| text2img plain | 0.570 ± 0.011 | **1.000** | 0.786 ± 0.007 | 0.782 ± 0.014 |
+| text2img harmonized | 0.502 ± 0.013 | **1.000** | 0.751 ± 0.007 | 0.723 ± 0.019 |
+| combined plain | 0.980 ± 0.001 | 0.999 ± 0.000 | **0.990** | 0.855 ± 0.003 |
+| combined harmonized | 0.960 ± 0.001 | 0.998 ± 0.001 | **0.981** | 0.628 ± 0.003 |
+
+Findings:
+- No transfer between face swaps and fully generated faces (0.57–0.62 plain). Harmonized face-swap model
+  scores 0.38 on text2img (BELOW chance: generated faces rated more real than real photos).
+- Unseen inpainting: plain models reach 0.76–0.86, but with harmonize the face-swap model falls to 0.50
+  and combined to 0.63 → most apparent generalization of these models to inpainting came from the
+  processing shortcut (inpainting fakes share the 512 px + JPEG q75 processing). The text2img model keeps
+  0.72 harmonized — hypothesis: inpainting is also Stable Diffusion, sharing generator traces (untested).
+- Combined model ≈ dedicated models on each fake type (0.980 vs 0.986 faceswap; 0.999 vs 1.000 text2img).
+
 ## TODO
 
 ## Phase 1 — Setup and Data
@@ -321,20 +401,20 @@ Caveats:
 - [x] Implement Gaussian blur.
 - [x] Implement brightness adjustments.
 - [x] Implement Gaussian noise.
-- [ ] Measure performance degradation by transformation and severity. (code ready: `run_phase3.sh` on the TPU)
-- [ ] Create accuracy/AUROC-versus-severity plots. (code ready: `src.report` → outputs/robustness/)
+- [x] Measure performance degradation by transformation and severity. (see "Phase 3 results")
+- [x] Create accuracy/AUROC-versus-severity plots. (outputs/robustness/robustness_{auroc,accuracy}.png)
 
 ## Phase 4 — Augmentation Training
-- [ ] Add realistic transformations to the training pipeline.
-- [ ] Retrain baseline models with augmentation.
+- [x] Add realistic transformations to the training pipeline. (`--augment`; recipe in configs/default.yaml)
+- [ ] Retrain baseline models with augmentation. (code ready: `scripts/tpu/run_phase4.sh`)
 - [ ] Compare clean-image performance against baseline models.
 - [ ] Compare transformed-image performance against baseline models.
 - [ ] Document the clean-performance versus robustness tradeoff.
 
 ## Phase 5 — Generalization and Analysis
-- [ ] Test face-swap detector on text2img images. (code ready: generalization suite in `run_phase3.sh`)
-- [ ] Test AI-generated-image detector on insight face swaps. (same)
-- [ ] Test all models on inpainting images as an unseen manipulation type. (same)
+- [x] Test face-swap detector on text2img images. (see "Phase 5 results")
+- [x] Test AI-generated-image detector on insight face swaps.
+- [x] Test all models on inpainting images as an unseen manipulation type.
 - [ ] Identify and save representative false positives and false negatives.
 - [ ] Analyze whether mistakes correlate with transformations or fake type.
 
@@ -394,3 +474,20 @@ Caveats:
   increasing to the right (clean = dotted line). +9 tests (30 total). Whole flow tested on CPU with
   synthetic data (quick check, full sweep, interrupt + resume, report, collect). Not yet run on TPU.
   Rough cost estimate: 18 runs × 35 conditions; measure with `--quick` first.
+- 2026-12-02: Phase 3 + Phase 5 cross-task sweeps complete on TPU (commit "phase 3 outputs"; 18×31 +
+  18×4 conditions, ~2.3 h for robustness). Results recorded above. Fixed report figures: the shared y-axis
+  had clipped every curve below ~0.75 (top limit was set per panel, freezing the bottom) → range now set
+  once from all curves incl. std bands, plus a dashed chance line at 0.5; legend moved to its own row
+  (it overlapped the title). `load_suites` moved to `config.load_eval_suites` so `src.report` no longer
+  imports torch (runs on the laptop). Figures regenerated from the committed sweep CSVs.
+  Per-image predictions for error analysis: /mnt/group/outputs/<exp>/<run>/eval/<suite>/*.csv.gz.
+  Next: Phase 4 (augmentation training) — not started; Phase 5 error analysis (FP/FN examples).
+- 2026-12-02: Phase 3/5 outputs verified: sweep clean metrics equal Phase 2 test metrics to 1e-16 for
+  all 18 runs; generalization diagonal == robustness clean; all 9,000 test images per condition;
+  severity curves monotonic except the noted JPEG q50/q30 dip.
+- 2026-12-02: Phase 4 code (user chose: all 18 runs, recipe as proposed): `one_of` perturbation,
+  `augment:` preset + `--augment`, `augment_*` experiments found by sweep/report/compare (old sweep
+  CSVs without an `augmented` column are read as baseline), report section `outputs/augmentation/`
+  (table with Δ, per-task curves, trade-off plot), compare encodes 4 variants, `run_phase2.sh --augment`,
+  `run_phase4.sh` (smoke / train / eval, resumable). +3 tests (33 total). Tested on CPU with
+  synthetic data end to end. Not yet run on TPU.
