@@ -155,6 +155,29 @@ ece661 compute stop <id>
 - TPU runs use torch 2.9 + torch_xla (bf16), so they are not bit-identical to CPU/GPU runs;
   run all runs that will be compared on the same hardware.
 
+### Phase 3 (robustness) and Phase 5 (cross-task) on the TPU
+
+Evaluates the saved Phase 2 checkpoints (in `/mnt/group/outputs`) — no training.
+
+```bash
+source ~/dff_env.sh && tmux new -s eval
+bash scripts/tpu/run_phase3.sh --quick     # minutes: one run, two conditions; shows per-condition time
+bash scripts/tpu/run_phase3.sh             # 18 runs x (31 robustness + 4 cross-task) conditions, resumable
+bash scripts/tpu/collect_results.sh        # small result files -> outputs/ for git
+```
+
+- **Robustness suite:** each model on its own task's test split, clean + 6 corruptions × 5 severities
+  (`configs/eval_suites.yaml`): JPEG quality, downscale factor, center crop, Gaussian blur,
+  brightness, Gaussian noise. Blur/noise severities are defined at 512×512 and scaled with image
+  size, so a level looks the same on real and fake images after resizing.
+- **Generalization suite:** each model on the clean test split of every task
+  (faceswap, text2img, combined, inpainting).
+- Outputs: `outputs/robustness/` (`robustness.md`, `robustness_auroc.png`, `robustness_accuracy.png`,
+  CSVs) and `outputs/generalization/generalization.md`; per run `eval/sweep_<suite>.csv`.
+  Per-image predictions (`eval/<suite>/*.csv.gz`) stay in the bucket for error analysis.
+- Without the TPU scripts: `python -m src.sweep --suite robustness|generalization` and
+  `python -m src.report` (see their `--help`).
+
 ## 4. What goes into git
 
 | committed | NOT committed (gitignored) |

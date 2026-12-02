@@ -22,6 +22,8 @@ If so, the machine is temporary (its disk is wiped when the session ends), so:
    then check progress with `tail` on that log. Tell the user the tmux session name.
 5. When runs finish, `bash scripts/tpu/collect_results.sh` copies the small result files into
    `outputs/`. Commit/push only when the user asks.
+6. Phase 3/5 evaluation (no training): `bash scripts/tpu/run_phase3.sh --quick` first, then
+   `bash scripts/tpu/run_phase3.sh` in tmux (resumable; reads checkpoints from /mnt/group/outputs).
 
 Ask the user first (these cost the group's TPU budget or are irreversible):
 - `ece661 compute start ...` / reserving hours, `ece661 compute stop ...`, `touch /tmp/ece661-busy`.
@@ -104,11 +106,14 @@ src/
   evaluate.py    evaluate a checkpoint on any task/split/condition
   aggregate.py   mean ± std over seeds (one experiment)
   compare.py     cross-experiment table + figure (Phase 2 comparison)
+  sweep.py       evaluate checkpoints under many conditions (suites in configs/eval_suites.yaml)
+  report.py      robustness curves/tables + cross-task generalization table from sweep results
   metrics.py     metrics @0.5, Youden threshold, mean/std
   plots.py       ROC, confusion matrix, training curves
   models/factory.py   torchvision backbones with 1-logit head
   data/  download, scan, match, split, dedup, verify, dataset, transforms, harmonize
-scripts/tpu/   setup.sh (session setup), run_phase2.sh (resumable Phase 2 runs), collect_results.sh
+scripts/tpu/   setup.sh (session setup), run_phase2.sh (resumable Phase 2 runs),
+               run_phase3.sh (Phase 3+5 sweeps + report), collect_results.sh
 tests/         pytest on synthetic data (no dataset needed)
 notebooks/     exploration only
 outputs/       run outputs (only small json/csv/png/yaml/log committed)
@@ -131,6 +136,8 @@ python -m src.train --task faceswap|text2img|combined [--model resnet18] [--seed
 python -m src.evaluate --run outputs/<exp>/<run> [--task inpainting] [--condition "{name: jpeg, quality: 50}"]
 python -m src.aggregate --experiment baseline_faceswap
 python -m src.compare        # all experiments -> outputs/comparison/ (table + dot-plot figure)
+python -m src.sweep --suite robustness|generalization   # Phase 3 / Phase 5 evaluation of checkpoints
+python -m src.report         # -> outputs/robustness/, outputs/generalization/
 
 # tests
 python -m pytest -q
@@ -218,9 +225,67 @@ measures how much the processing shortcut contributes.
   MPS/CPU fp32. TPU: `xm.xla_device()`, `MpDeviceLoader`, `xm.optimizer_step()`, training `drop_last=True`
   (eval batches may have a smaller last batch → one extra XLA compile).
 - **Perturbations (Phase 3/4)**: registry in `src/data/transforms.py`; applied to the PIL image at
-  native resolution BEFORE resizing; classes (not lambdas) so they pickle on Windows.
+  native resolution BEFORE resizing (and after harmonize, for harmonized models); classes (not
+  lambdas) so they pickle on Windows. Implemented: jpeg(quality), downscale(factor; down+up bicubic),
+  center_crop(keep fraction), gaussian_blur(sigma), brightness(factor), gaussian_noise(sigma).
+  Blur/noise sigma are defined at 512×512 and multiplied by sqrt(w·h)/512, so a level gives the same
+  effect after the 224 resize on reals (many sizes) and fakes (512) — verified: noise std after resize
+  5.84 vs 5.85 (512² vs 1024×768), identical blurred-edge profiles. JPEG acts on native 8×8 blocks (not
+  rescaled; realistic). Test conditions are deterministic (noise seeded from image content); a
+  [low, high] parameter samples per image for Phase 4 training.
+- **Sweeps (Phase 3/5)**: `src/sweep.py` evaluates the newest run per (experiment, seed) that has
+  checkpoints/best.pt, with the run's own preprocessing (incl. harmonize). One CSV row per condition
+  in `<run>/eval/sweep_<suite>.csv` (written atomically; finished conditions skipped → resumable),
+  plus per-image predictions `<run>/eval/<suite>/<condition>.csv.gz` (bucket only, not collected).
+  Rows include per-fake-type recall/AUROC and specificity.
 - **Cross-task naming**: evaluating the face-swap model "on text2img images" = evaluating on the
   `text2img` task's test split (same real test images, text2img fakes).
+
+## Phase 2 results (2026-12-01)
+
+18 runs = 3 tasks × {plain, harmonized} × seeds 0,1,2. All on the course TPU (v6e-1, bf16,
+torch 2.9.0+cpu + torch_xla 2.9), EfficientNet-B0 ImageNet, defaults from configs/default.yaml.
+~2 min/epoch; ≤10 epochs. Source: `outputs/comparison/comparison.md` (+ per-run folders).
+Test split, threshold 0.5, mean ± sample std over seeds:
+
+| task | variant | accuracy | F1 | AUROC |
+|---|---|---|---|---|
+| faceswap | plain | 0.9372 ± 0.0007 | 0.9375 ± 0.0005 | 0.9863 ± 0.0004 |
+| faceswap | harmonized | 0.8989 ± 0.0009 | 0.8974 ± 0.0007 | 0.9702 ± 0.0005 |
+| text2img | plain | 0.9967 ± 0.0007 | 0.9967 ± 0.0007 | 0.9998 ± 0.0001 |
+| text2img | harmonized | 0.9955 ± 0.0013 | 0.9955 ± 0.0013 | 0.9998 ± 0.0001 |
+| combined | plain | 0.9476 ± 0.0026 | 0.9474 ± 0.0027 | 0.9900 ± 0.0003 |
+| combined | harmonized | 0.9275 ± 0.0009 | 0.9259 ± 0.0003 | 0.9809 ± 0.0004 |
+
+Per fake type (from predictions_test.csv; recall @0.5 / AUROC vs. all real test images):
+
+| model | real specificity | insight recall | insight AUROC | text2img recall | text2img AUROC |
+|---|---|---|---|---|---|
+| faceswap plain | 0.933 | 0.942 | 0.986 | – | – |
+| faceswap harmonized | 0.913 | 0.885 | 0.970 | – | – |
+| combined plain | 0.951 | 0.895 | 0.981 | 0.993 | 0.999 |
+| combined harmonized | 0.950 | 0.818 | 0.964 | 0.993 | 0.998 |
+| text2img plain / harm. | 0.997 / 0.996 | – | – | 0.996 / 0.995 | 0.9998 / 0.9998 |
+
+Interpretation:
+- text2img is near-trivially detectable and unaffected by harmonizing → the detector uses genuine
+  generator artefacts, not processing traces.
+- Face swaps: harmonizing costs ~3.8 accuracy points and 0.016 AUROC → part of the plain face-swap
+  baseline relied on the processing-history shortcut. Harmonized numbers are the more honest estimate.
+- Combined: overall score hides weaker face-swap detection (insight recall 0.895 vs. 0.942 dedicated;
+  0.818 vs. 0.885 harmonized). Confound: combined trains on half as many insight images (10,500 vs. 21,000).
+
+Caveats:
+- Not converged at the 10-epoch cap for faceswap/combined: best epoch = 10 in all plain runs of both
+  (early stopping never fired; train loss ~0.05 vs. best val loss ~0.17). text2img stopped early
+  (best epochs 2–10). Report as "after 10 epochs (spec)".
+- Seed std (~0.001) reflects only init/batch-order randomness on ONE fixed split; it understates
+  uncertainty from data/split variation.
+- Val-optimal (Youden) thresholds vary widely across seeds (0.16–0.84); headline uses fixed 0.5.
+- Checkpoints: `/mnt/group/outputs/<experiment>/<run>/checkpoints/best.pt` (group bucket, not in git).
+- Two incomplete run folders from the interrupted session are committed (config/log only, no
+  metrics): `baseline_combined/20261201-204617_s2_eric_chen/`, `baseline_text2img/20261130-022340_s2_eric_chen/`.
+  Ignored by compare/aggregate; safe to `git rm -r`.
 
 ## TODO
 
@@ -238,24 +303,26 @@ measures how much the processing shortcut contributes.
 - [ ] Optional: grayscale check + metadata-only shortcut baseline (see "Still open").
 
 ## Phase 2 — Baseline Models
-- [ ] First TPU session: setup.sh + `run_phase2.sh --smoke`; fix any TPU-path issues; time one full run.
-- [ ] Train face-swap detector: wiki vs. insight.
-- [ ] Train AI-generated-image detector: wiki vs. text2img.
-- [ ] Train combined detector: wiki vs. insight + text2img (fakes subsampled 50/50).
-- [ ] Run each baseline with 3 seeds and report mean ± std.
-- [ ] Re-run each baseline with `--harmonize` and compare (processing-shortcut check).
-- [ ] Compare clean test performance across all models (`python -m src.compare`; script ready).
-- [ ] Save checkpoints, metrics, ROC curves, and confusion matrices.
+- [x] First TPU session: setup.sh + `run_phase2.sh --smoke`; fix any TPU-path issues; time one full run.
+- [x] Train face-swap detector: wiki vs. insight.
+- [x] Train AI-generated-image detector: wiki vs. text2img.
+- [x] Train combined detector: wiki vs. insight + text2img (fakes subsampled 50/50).
+- [x] Run each baseline with 3 seeds and report mean ± std.
+- [x] Re-run each baseline with `--harmonize` and compare (processing-shortcut check).
+- [x] Compare clean test performance across all models (`outputs/comparison/`; see "Phase 2 results").
+- [x] Save checkpoints, metrics, ROC curves, and confusion matrices (18/18 runs; checkpoints in the group bucket).
+- [ ] Optional: re-run faceswap + combined with `--set train.epochs=20` (not converged at 10; ~4 TPU h).
+- [ ] Cleanup: `git rm -r` the two incomplete run folders listed under "Phase 2 results".
 
 ## Phase 3 — Robustness Evaluation
-- [ ] Implement JPEG compression at several severity levels.
-- [ ] Implement image resizing/downsampling.
-- [ ] Implement center/random cropping.
-- [ ] Implement Gaussian blur.
-- [ ] Implement brightness adjustments.
-- [ ] Implement Gaussian noise.
-- [ ] Measure performance degradation by transformation and severity.
-- [ ] Create accuracy/AUROC-versus-severity plots.
+- [x] Implement JPEG compression at several severity levels.
+- [x] Implement image resizing/downsampling.
+- [x] Implement center/random cropping. (center crop for test; random crop not needed yet — add for Phase 4 if wanted)
+- [x] Implement Gaussian blur.
+- [x] Implement brightness adjustments.
+- [x] Implement Gaussian noise.
+- [ ] Measure performance degradation by transformation and severity. (code ready: `run_phase3.sh` on the TPU)
+- [ ] Create accuracy/AUROC-versus-severity plots. (code ready: `src.report` → outputs/robustness/)
 
 ## Phase 4 — Augmentation Training
 - [ ] Add realistic transformations to the training pipeline.
@@ -265,9 +332,9 @@ measures how much the processing shortcut contributes.
 - [ ] Document the clean-performance versus robustness tradeoff.
 
 ## Phase 5 — Generalization and Analysis
-- [ ] Test face-swap detector on text2img images.
-- [ ] Test AI-generated-image detector on insight face swaps.
-- [ ] Test all models on inpainting images as an unseen manipulation type.
+- [ ] Test face-swap detector on text2img images. (code ready: generalization suite in `run_phase3.sh`)
+- [ ] Test AI-generated-image detector on insight face swaps. (same)
+- [ ] Test all models on inpainting images as an unseen manipulation type. (same)
 - [ ] Identify and save representative false positives and false negatives.
 - [ ] Analyze whether mistakes correlate with transformations or fake type.
 
@@ -315,3 +382,15 @@ measures how much the processing shortcut contributes.
   TPU_WORKER_ID=0, TPU_WORKER_HOSTNAMES=localhost, TPU_PROCESS_BOUNDS=1,1,1,
   TPU_CHIPS_PER_PROCESS_BOUNDS=1,1,1. Any Python on the TPU VM must run with these set
   (`source ~/dff_env.sh`).
+- 2026-11-30: A session expired mid-run; a new session hit ZONE_RESOURCE_POOL_EXHAUSTED in
+  europe-west4-a (Google capacity) → retry later or `ece661 compute start ... --zone <allowed zone>`.
+  run_phase2.sh resumed correctly (skipped finished seeds).
+- 2026-12-01: Phase 2 complete (18/18 runs, commit "stage 2 training"); results recorded in
+  "Phase 2 results". Next: Phase 3 (perturbations + robustness sweep over the saved checkpoints).
+- 2026-12-01: Decided to keep the 10-epoch checkpoints (spec) for Phases 3/5. Implemented the six
+  corruptions, `configs/eval_suites.yaml`, `src/sweep.py`, `src/report.py`, `scripts/tpu/run_phase3.sh`
+  (`--quick` check uses a temp suites file via `--suites-file`). Report figures: color = task,
+  dashed/square = harmonized, shared y-axis across panels, x-axis in parameter units with severity
+  increasing to the right (clean = dotted line). +9 tests (30 total). Whole flow tested on CPU with
+  synthetic data (quick check, full sweep, interrupt + resume, report, collect). Not yet run on TPU.
+  Rough cost estimate: 18 runs × 35 conditions; measure with `--quick` first.
