@@ -1,0 +1,63 @@
+task: combined
+experiment: baseline_combined
+seeds:
+- 0
+device: tpu
+output_root: /mnt/group/outputs
+splits_dir: data/splits
+model:
+  name: efficientnet_b0
+  pretrained: true
+  freeze_backbone: false
+data:
+  image_size: 224
+  num_workers: 4
+  subset_per_split: null
+  harmonize_real:
+    enabled: false
+    size: 512
+    jpeg_quality: 75
+    subsampling: '4:2:0'
+    resample: bicubic
+  train_perturbations: []
+train:
+  epochs: 10
+  batch_size: 64
+  optimizer: adamw
+  lr: 0.0001
+  weight_decay: 0.01
+  amp: auto
+  deterministic: true
+  drop_last: false
+  early_stopping:
+    metric: auroc
+    patience: 3
+eval:
+  batch_size: 128
+  threshold: 0.5
+  conditions: []
+split:
+  seed: 20261119
+  ratios:
+    train: 0.7
+    val: 0.15
+    test: 0.15
+  phash_max_distance: 6
+task_def:
+  description: 'Combined detector: wiki (real) vs. insight + text2img (fake, 50/50
+    by type)'
+  real: wiki
+  fakes:
+    insight: 0.5
+    text2img: 0.5
+seed: 0
+device_info:
+  device: tpu
+  torch_device: xla:0
+  amp_dtype: bfloat16
+  grad_scaler: false
+  torch_version: 2.9.0+cpu
+  python: 3.10.12
+  platform: Linux-6.8.0-1074-gcp-x86_64-with-glibc2.35
+  torch_xla_version: 2.9.0
+run_dir: 20261201-195652_s0_eric_chen

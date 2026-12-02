@@ -1,0 +1,3 @@
+02:23:42 | INFO | train | Run dir: /mnt/group/outputs/baseline_text2img/20261130-022340_s2_eric_chen
+02:23:42 | INFO | train | Detected device: {'device': 'tpu', 'torch_device': 'xla:0', 'amp_dtype': 'bfloat16', 'grad_scaler': False, 'torch_version': '2.9.0+cpu', 'python': '3.10.12', 'platform': 'Linux-6.8.0-1074-gcp-x86_64-with-glibc2.35', 'torch_xla_version': '2.9.0'}
+02:23:43 | INFO | train | Images: {'train': 42002, 'val': 8998, 'test': 9000}

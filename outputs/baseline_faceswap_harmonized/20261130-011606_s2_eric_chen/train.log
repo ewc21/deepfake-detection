@@ -1,0 +1,14 @@
+01:16:07 | INFO | train | Run dir: /mnt/group/outputs/baseline_faceswap_harmonized/20261130-011606_s2_eric_chen
+01:16:07 | INFO | train | Detected device: {'device': 'tpu', 'torch_device': 'xla:0', 'amp_dtype': 'bfloat16', 'grad_scaler': False, 'torch_version': '2.9.0+cpu', 'python': '3.10.12', 'platform': 'Linux-6.8.0-1074-gcp-x86_64-with-glibc2.35', 'torch_xla_version': '2.9.0'}
+01:16:09 | INFO | train | Images: {'train': 42002, 'val': 8998, 'test': 9000}
+01:20:45 | INFO | train | epoch 1 | train_loss 0.4055 | val_loss 0.2924 | val_auroc 0.9469 | val_acc 0.8576 | 276s
+01:22:51 | INFO | train | epoch 2 | train_loss 0.2788 | val_loss 0.2465 | val_auroc 0.9611 | val_acc 0.8781 | 123s
+01:24:58 | INFO | train | epoch 3 | train_loss 0.2255 | val_loss 0.2511 | val_auroc 0.9620 | val_acc 0.8834 | 121s
+01:27:06 | INFO | train | epoch 4 | train_loss 0.1902 | val_loss 0.2540 | val_auroc 0.9663 | val_acc 0.8879 | 122s
+01:29:12 | INFO | train | epoch 5 | train_loss 0.1661 | val_loss 0.2498 | val_auroc 0.9680 | val_acc 0.8882 | 121s
+01:31:20 | INFO | train | epoch 6 | train_loss 0.1470 | val_loss 0.2473 | val_auroc 0.9685 | val_acc 0.8935 | 123s
+01:33:27 | INFO | train | epoch 7 | train_loss 0.1361 | val_loss 0.2582 | val_auroc 0.9706 | val_acc 0.9003 | 122s
+01:35:34 | INFO | train | epoch 8 | train_loss 0.1239 | val_loss 0.2460 | val_auroc 0.9725 | val_acc 0.9024 | 121s
+01:37:41 | INFO | train | epoch 9 | train_loss 0.1159 | val_loss 0.2457 | val_auroc 0.9719 | val_acc 0.8980 | 122s
+01:40:39 | INFO | train | epoch 10 | train_loss 0.1075 | val_loss 0.2825 | val_auroc 0.9719 | val_acc 0.8982 | 178s
+01:41:49 | INFO | train | TEST @0.50: acc 0.8991 | prec 0.9194 | rec 0.8749 | f1 0.8966 | auroc 0.9705
