@@ -33,6 +33,7 @@ import pandas as pd
 import torch
 import yaml
 
+from .config import load_eval_suites
 from .data.transforms import condition_name
 from .device import resolve_device
 from .engine import load_split, make_loader, predict
@@ -46,8 +47,7 @@ SUITES = ("robustness", "generalization")
 
 
 def load_suites(path: Path | None = None) -> dict:
-    with open(path or CONFIG_DIR / "eval_suites.yaml", "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    return load_eval_suites(path)
 
 
 def suite_conditions(suite: str, suites: dict, train_task: str) -> list[dict]:

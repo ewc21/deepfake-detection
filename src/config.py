@@ -100,6 +100,12 @@ def finalize_experiment_name(cfg: dict) -> dict:
     return cfg
 
 
+def load_eval_suites(path: Path | None = None) -> dict:
+    """configs/eval_suites.yaml (used by src.sweep and src.report; no torch needed)."""
+    with open(path or CONFIG_DIR / "eval_suites.yaml", "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
 def save_config(cfg: dict, path: Path) -> None:
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, sort_keys=False)

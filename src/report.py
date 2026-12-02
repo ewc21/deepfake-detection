@@ -25,7 +25,7 @@ import pandas as pd
 
 from .metrics import mean_std
 from .paths import PROJECT_ROOT
-from .sweep import load_suites
+from .config import load_eval_suites as load_suites  # no torch import: runs on any machine
 
 TASK_ORDER = ["faceswap", "text2img", "combined", "inpainting"]
 # Validated categorical palette (dataviz reference, slots 1-3; all-pairs CVD checks pass on the
@@ -143,16 +143,28 @@ def plot_robustness(summ: pd.DataFrame, corr: dict, metric: str, path: Path) -> 
         for side in ("top", "right", "left"):
             ax.spines[side].set_visible(False)
         ax.spines["bottom"].set_color(AXIS)
-        ax.set_ylim(top=1.002 if metric == "auroc" else 1.005)
     for ax in list(axes.flat)[len(names):]:
         ax.set_visible(False)
-    handles, labels = axes.flat[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper right", ncol=min(len(labels), 6), frameon=False, fontsize=8,
-               labelcolor=INK_2, bbox_to_anchor=(0.995, 1.0))
+
+    # One y-range for all panels (sharey), wide enough for EVERY curve incl. its std band —
+    # set once after plotting so no panel's worst drop is clipped.
+    plotted = summ[summ["corruption"].isin(["clean", *names])]
+    lowest = float((plotted[f"{metric}_mean"] - plotted[f"{metric}_std"]).min())
+    bottom = max(0.0, (int(lowest * 20) / 20) - 0.03)  # round down to 0.05, plus margin
+    axes.flat[0].set_ylim(bottom, 1.01)
+    if bottom < 0.5:  # balanced classes: 0.5 = chance for both AUROC and accuracy
+        for ax in list(axes.flat)[:len(names)]:
+            ax.axhline(0.5, color=MUTED, lw=1, ls="--", zorder=1)
+        axes.flat[0].text(axes.flat[0].get_xlim()[0], 0.5, " chance", va="bottom", ha="left",
+                          color=MUTED, fontsize=7)
+
     title = "AUROC" if metric == "auroc" else "Accuracy @0.5"
-    fig.suptitle(f"{title} under test-time corruptions (dotted line = clean; mean ± 1 std over seeds)",
-                 x=0.01, ha="left", color=INK, fontsize=11)
-    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    fig.suptitle(f"{title} under test-time corruptions (dotted line = clean; band = ±1 std over seeds)",
+                 x=0.01, y=0.995, ha="left", color=INK, fontsize=11)
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper left", ncol=min(len(labels), 6), frameon=False, fontsize=8,
+               labelcolor=INK_2, bbox_to_anchor=(0.005, 0.955))  # own row below the title: no overlap
+    fig.tight_layout(rect=(0, 0, 1, 0.91))
     fig.savefig(path, dpi=200, facecolor=SURFACE)
     plt.close(fig)
 
