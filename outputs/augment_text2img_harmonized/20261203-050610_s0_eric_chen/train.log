@@ -1,0 +1,13 @@
+05:06:12 | INFO | train | Run dir: /mnt/group/outputs/augment_text2img_harmonized/20261203-050610_s0_eric_chen
+05:06:12 | INFO | train | Detected device: {'device': 'tpu', 'torch_device': 'xla:0', 'amp_dtype': 'bfloat16', 'grad_scaler': False, 'torch_version': '2.9.0+cpu', 'python': '3.10.12', 'platform': 'Linux-6.8.0-1074-gcp-x86_64-with-glibc2.35', 'torch_xla_version': '2.9.0'}
+05:06:14 | INFO | train | Images: {'train': 42002, 'val': 8998, 'test': 9000}
+05:10:51 | INFO | train | epoch 1 | train_loss 0.0940 | val_loss 0.0293 | val_auroc 0.9993 | val_acc 0.9914 | 277s
+05:13:00 | INFO | train | epoch 2 | train_loss 0.0240 | val_loss 0.0216 | val_auroc 0.9996 | val_acc 0.9931 | 125s
+05:15:11 | INFO | train | epoch 3 | train_loss 0.0137 | val_loss 0.0180 | val_auroc 0.9997 | val_acc 0.9947 | 125s
+05:17:20 | INFO | train | epoch 4 | train_loss 0.0096 | val_loss 0.0179 | val_auroc 0.9998 | val_acc 0.9946 | 124s
+05:19:30 | INFO | train | epoch 5 | train_loss 0.0081 | val_loss 0.0192 | val_auroc 0.9998 | val_acc 0.9943 | 124s
+05:21:39 | INFO | train | epoch 6 | train_loss 0.0069 | val_loss 0.0205 | val_auroc 0.9997 | val_acc 0.9937 | 124s
+05:23:43 | INFO | train | epoch 7 | train_loss 0.0063 | val_loss 0.0163 | val_auroc 0.9997 | val_acc 0.9953 | 125s
+05:25:47 | INFO | train | epoch 8 | train_loss 0.0054 | val_loss 0.0170 | val_auroc 0.9998 | val_acc 0.9941 | 123s
+05:25:47 | INFO | train | Early stopping: no val auroc improvement for 3 epochs
+05:26:55 | INFO | train | TEST @0.50: acc 0.9951 | prec 0.9931 | rec 0.9971 | f1 0.9951 | auroc 0.9998

@@ -1,0 +1,76 @@
+{
+  "task": "text2img",
+  "experiment": "augment_text2img",
+  "seed": 1,
+  "model": "efficientnet_b0",
+  "device": {
+    "device": "tpu",
+    "torch_device": "xla:0",
+    "amp_dtype": "bfloat16",
+    "grad_scaler": false,
+    "torch_version": "2.9.0+cpu",
+    "python": "3.10.12",
+    "platform": "Linux-6.8.0-1074-gcp-x86_64-with-glibc2.35",
+    "torch_xla_version": "2.9.0"
+  },
+  "best_epoch": 7,
+  "epochs_run": 10,
+  "val": {
+    "n": 8998,
+    "threshold": 0.5,
+    "accuracy": 0.9965547899533229,
+    "precision": 0.9975501113585746,
+    "recall": 0.995554567681707,
+    "f1": 0.9965513405273112,
+    "auroc": 0.9998797737325342,
+    "confusion_matrix": [
+      [
+        4488,
+        11
+      ],
+      [
+        20,
+        4479
+      ]
+    ]
+  },
+  "test": {
+    "n": 9000,
+    "threshold": 0.5,
+    "accuracy": 0.9963333333333333,
+    "precision": 0.9964436541453656,
+    "recall": 0.9962222222222222,
+    "f1": 0.9963329258806534,
+    "auroc": 0.999886839506173,
+    "confusion_matrix": [
+      [
+        4484,
+        16
+      ],
+      [
+        17,
+        4483
+      ]
+    ]
+  },
+  "val_optimal_threshold": 0.33742183446884155,
+  "test_at_val_optimal_threshold_reference_only": {
+    "n": 9000,
+    "threshold": 0.33742183446884155,
+    "accuracy": 0.996,
+    "precision": 0.99490022172949,
+    "recall": 0.9971111111111111,
+    "f1": 0.9960044395116537,
+    "auroc": 0.999886839506173,
+    "confusion_matrix": [
+      [
+        4477,
+        23
+      ],
+      [
+        13,
+        4487
+      ]
+    ]
+  }
+}
