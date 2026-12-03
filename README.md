@@ -200,6 +200,17 @@ bash scripts/tpu/collect_results.sh
   (clean AUROC vs. mean corrupted AUROC, arrow baseline → augmented). `comparison/` and
   `generalization/` include the augmented models too.
 
+### Phase 5 error analysis (laptop, no TPU)
+
+```bash
+python -m src.analysis              # needs pandas/matplotlib + the local dataset (for image grids)
+python -m src.analysis --no-images  # without the dataset
+```
+
+Writes `outputs/analysis/`: `analysis.md` (error rates by fake type, image property and test condition;
+seed agreement), heatmaps of false-positive / false-negative rate per condition, and
+`examples/<experiment>_{fp,fn}.png|csv` — the most confident mistakes made by all seeds.
+
 ## 4. What goes into git
 
 | committed | NOT committed (gitignored) |

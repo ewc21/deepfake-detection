@@ -1,0 +1,7 @@
+experiment,relpath,label,fake_type,prob_fake,n_wrong,n_seeds
+baseline_text2img,wiki/03/9003_1919-12-12_1956.jpg,0,real,0.9982806666666667,3,3
+baseline_text2img,wiki/99/295799_1934-11-05_1993.jpg,0,real,0.9872173333333333,3,3
+baseline_text2img,wiki/78/384178_1936-06-04_1959.jpg,0,real,0.9634403333333333,3,3
+baseline_text2img,wiki/15/43092315_1980-10-20_2014.jpg,0,real,0.9362403333333335,3,3
+baseline_text2img,wiki/75/22362375_1985-03-12_2010.jpg,0,real,0.9299316666666666,3,3
+baseline_text2img,wiki/61/27267061_1990-09-10_2015.jpg,0,real,0.904153,3,3

@@ -1,0 +1,7 @@
+experiment,relpath,label,fake_type,prob_fake,n_wrong,n_seeds
+augment_text2img,text2img/11/14922811_1982-05-10_2007.jpg,1,text2img,4.5333333333333335e-05,3,3
+augment_text2img,text2img/10/42527910_1977-01-06_2012.jpg,1,text2img,0.003001666666666667,3,3
+augment_text2img,text2img/89/17747489_1989-03-24_2014.jpg,1,text2img,0.023567333333333332,3,3
+augment_text2img,text2img/01/15937901_1959-05-23_2011.jpg,1,text2img,0.04209966666666667,3,3
+augment_text2img,text2img/88/6765388_1981-04-30_2012.jpg,1,text2img,0.20339233333333331,3,3
+augment_text2img,text2img/42/36701642_1985-11-21_2009.jpg,1,text2img,0.257268,3,3

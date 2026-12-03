@@ -110,6 +110,7 @@ src/
   compare.py     cross-experiment table + figure (Phase 2 comparison)
   sweep.py       evaluate checkpoints under many conditions (suites in configs/eval_suites.yaml)
   report.py      robustness curves/tables + cross-task generalization table from sweep results
+  analysis.py    Phase 5 error analysis: FP/FN examples, errors by image property / condition / fake type
   metrics.py     metrics @0.5, Youden threshold, mean/std
   plots.py       ROC, confusion matrix, training curves
   models/factory.py   torchvision backbones with 1-logit head
@@ -140,7 +141,8 @@ python -m src.evaluate --run outputs/<exp>/<run> [--task inpainting] [--conditio
 python -m src.aggregate --experiment baseline_faceswap
 python -m src.compare        # all experiments -> outputs/comparison/ (table + dot-plot figure)
 python -m src.sweep --suite robustness|generalization   # Phase 3 / Phase 5 evaluation of checkpoints
-python -m src.report         # -> outputs/robustness/, outputs/generalization/
+python -m src.report         # -> outputs/robustness/, outputs/generalization/, outputs/augmentation/
+python -m src.analysis       # Phase 5 error analysis -> outputs/analysis/ (no torch; needs the dataset for grids)
 
 # tests
 python -m pytest -q
@@ -367,6 +369,82 @@ Findings:
   0.72 harmonized — hypothesis: inpainting is also Stable Diffusion, sharing generator traces (untested).
 - Combined model ≈ dedicated models on each fake type (0.980 vs 0.986 faceswap; 0.999 vs 1.000 text2img).
 
+## Phase 4 results — augmentation training (2026-12-03)
+
+18 augmented runs (`augment_<task>[_harmonized]`, seeds 0–2; recipe under "Implementation decisions"),
+same TPU/settings as Phase 2; ~2 min/epoch (augmentation added no training time). Evaluated with the
+same robustness (31 conditions) and generalization (4 tasks) suites. Sources:
+`outputs/augmentation/augmentation.md`, `augmentation_{auroc,accuracy}.png`, `augmentation_tradeoff.png`.
+Checks: clean sweep == test metrics for all 36 runs (≤1e-16); all 558 baseline sweep rows unchanged.
+
+AUROC, mean over seeds (corrupted = mean over the 30 corrupted conditions):
+
+| task | preprocessing | clean base → aug | Δ clean | corrupted base → aug | Δ corrupted | worst base → aug |
+|---|---|---|---|---|---|---|
+| faceswap | plain | 0.9863 → 0.9844 | −0.0019 | 0.9205 → 0.9434 | +0.0229 | 0.642 → 0.683 |
+| faceswap | harmonized | 0.9702 → 0.9710 | +0.0008 | 0.9019 → 0.9248 | +0.0229 | 0.631 → 0.694 |
+| text2img | plain | 0.9998 → 0.9999 | +0.0001 | 0.9896 → 0.9980 | +0.0084 | 0.860 → 0.977 |
+| text2img | harmonized | 0.9998 → 0.9998 | −0.0000 | 0.9910 → 0.9980 | +0.0070 | 0.863 → 0.974 |
+| combined | plain | 0.9900 → 0.9886 | −0.0014 | 0.9292 → 0.9491 | +0.0199 | 0.506 → 0.569 |
+| combined | harmonized | 0.9809 → 0.9803 | −0.0006 | 0.9117 → 0.9403 | +0.0286 | 0.540 → 0.654 |
+
+Accuracy @0.5: clean −0.007 to +0.002; corrupted +0.03 to +0.06 (e.g. text2img plain 0.902 → 0.963).
+
+Findings:
+- Clean-vs-robustness trade-off is small: clean AUROC changes by ≤0.002 (plain models lose 0.001–0.002,
+  harmonized ≈0), while mean corrupted AUROC rises +0.007 to +0.029. 162/180 (90%) corrupted
+  model×condition pairs improve; only 1 worsens by >0.01 (combined plain, blur σ5: −0.018).
+- Gains are LARGER at the unseen strengths (test levels 4–5) than at the trained ones (1–3):
+  mean Δ AUROC +0.03 to +0.06 vs. +0.001 to +0.013 for faceswap/combined; +0.017–0.021 vs. ≈0 for text2img
+  (already near-perfect at mild levels).
+- text2img becomes almost fully robust (worst case 0.86 → 0.97–0.98; noise σ40 0.86 → 0.97).
+- Harmonized models' blur/downscale fragility is reduced but not removed (faceswap blur σ3 0.718 → 0.851
+  vs. plain + aug 0.937; downscale 0.125 combined harmonized 0.677 → 0.823). Plain face-swap/combined
+  models gain ~nothing at the most extreme blur/downscale (σ5, ×0.125), beyond the trained range.
+- Hardest conditions stay hard: noise σ40 for face-swap/combined (0.57–0.70), blur σ5 (0.69–0.78).
+- Cross-task (generalization.md): augmentation does NOT improve transfer between manipulation types
+  (faceswap→text2img 0.62 → 0.57 plain; text2img→faceswap ≈ unchanged). It LOWERS plain models'
+  AUROC on unseen inpainting (faceswap 0.765 → 0.728; combined 0.855 → 0.814) while harmonized models
+  are unchanged (0.504 → 0.509; 0.628 → 0.625) — consistent with augmentation (esp. JPEG/resampling)
+  scrambling the processing-trace shortcut that plain models used to "detect" inpainting.
+
+## Phase 5 results — error analysis (2026-12-03)
+
+`python -m src.analysis` (no torch; laptop, ~90 s incl. a pixel-based grayscale check of the 4,500
+real test images, cached in outputs/cache). Inputs: committed `predictions_test.csv` (clean, all 36
+models), robustness/generalization sweep CSVs, file index, local dataset (for grids). Outputs in
+`outputs/analysis/`: `analysis.md`, `errors_by_property.{csv,png}`, `errors_by_type.csv`,
+`errors_by_condition.csv` + `errors_by_condition_{fpr,fnr}.png` (heatmaps), and
+`examples/<experiment>_{fp,fn}.{csv,png}` (most confident mistakes made by ALL 3 seeds).
+
+Findings:
+- **Fake type matters most.** Combined model misses face swaps far more than generated faces:
+  FNR insight 0.105 vs. text2img 0.007 (harmonized 0.182 vs. 0.007); augmentation does not change this
+  (0.122 / 0.186). Clean FPR on real images: faceswap 0.067–0.087, combined 0.044–0.050, text2img ≤0.004.
+- **Most individual errors are borderline, not systematic.** Only 15–42% of images a model gets wrong in
+  some seed are wrong in all 3 seeds (faceswap plain: 319 of 850; combined plain: 251 of 728).
+- **Image properties have modest effects on false positives** (clean, real images):
+  grayscale (612 by pixels; 445 stored as grayscale — 167 B&W photos are stored as RGB) is NOT flagged
+  more (faceswap plain 0.063 vs. colour 0.068). Non-portrait photos are flagged more: faceswap plain
+  portrait 0.058 vs. square-ish 0.085 / landscape 0.089; harmonized 0.075 vs. 0.095 / 0.127; text2img
+  0.001 vs. 0.015 for square-ish (small counts: ~3 vs ~8 images per seed). Hypothesis (untested): the
+  geometry of the final square resize interacts with what the models learned from the fakes.
+  1970–1999 photos are flagged more by faceswap plain (0.105 vs. 0.055 for 2010+; n=389). PNG files
+  slightly more for combined plain (0.084 vs. 0.047; n=154). Sizes < 150 px: n=34, too few to conclude.
+- **Error direction under corruption** (Δ vs. clean at the strongest level): baseline face-swap/combined
+  models flag REAL images under blur σ5 / downscale ×0.125 (ΔFPR +0.37 to +0.58) and let FAKES through
+  under noise σ40, JPEG q10, brightness ×2 (ΔFNR up to +0.81). Augmentation flips the blur/downscale
+  failure for plain models: ΔFPR ≈ 0 but ΔFNR +0.36 to +0.59 — similar AUROC, opposite mistakes (blurry
+  images are now called real). text2img baseline lets fakes through under downscale/blur/noise
+  (ΔFNR +0.83 to +0.96); augmentation roughly halves that.
+- **Example mistakes (qualitative, from the grids):** face-swap false positives are real photos where the
+  face is small (full-body, sports and stage shots), all p(fake) ≈ 1.00; face-swap false negatives
+  include swaps in group photos, old black-and-white photos and partly covered faces. text2img false
+  positives are non-photographic or heavily retouched images (a comic-book cover, sepia and studio
+  portraits) — also showing that the "real" IMDB-WIKI class contains some non-photos (dataset noise).
+- Poster note: the grids show identifiable real people; label them clearly as model errors on real
+  photographs, not as claims about the people.
+
 ## TODO
 
 ## Phase 1 — Setup and Data
@@ -406,17 +484,17 @@ Findings:
 
 ## Phase 4 — Augmentation Training
 - [x] Add realistic transformations to the training pipeline. (`--augment`; recipe in configs/default.yaml)
-- [ ] Retrain baseline models with augmentation. (code ready: `scripts/tpu/run_phase4.sh`)
-- [ ] Compare clean-image performance against baseline models.
-- [ ] Compare transformed-image performance against baseline models.
-- [ ] Document the clean-performance versus robustness tradeoff.
+- [x] Retrain baseline models with augmentation. (18/18 runs, see "Phase 4 results")
+- [x] Compare clean-image performance against baseline models.
+- [x] Compare transformed-image performance against baseline models.
+- [x] Document the clean-performance versus robustness tradeoff. (`augmentation_tradeoff.png` + findings)
 
 ## Phase 5 — Generalization and Analysis
 - [x] Test face-swap detector on text2img images. (see "Phase 5 results")
 - [x] Test AI-generated-image detector on insight face swaps.
 - [x] Test all models on inpainting images as an unseen manipulation type.
-- [ ] Identify and save representative false positives and false negatives.
-- [ ] Analyze whether mistakes correlate with transformations or fake type.
+- [x] Identify and save representative false positives and false negatives. (`outputs/analysis/examples/`)
+- [x] Analyze whether mistakes correlate with transformations or fake type. (see "Phase 5 results — error analysis")
 
 ## Phase 6 — Final Deliverables
 - [ ] Create final visualizations for the poster.
@@ -491,3 +569,17 @@ Findings:
   (table with Δ, per-task curves, trade-off plot), compare encodes 4 variants, `run_phase2.sh --augment`,
   `run_phase4.sh` (smoke / train / eval, resumable). +3 tests (33 total). Tested on CPU with
   synthetic data end to end. Not yet run on TPU.
+- 2026-12-03: Phase 4 complete on TPU (commit "phase 5 outputs"): 18/18 augmented runs + both sweeps.
+  Results recorded in "Phase 4 results". Figure polish in src/report.py: legend line samples lengthened
+  (handlelength 4.5; short samples made solid/dashed look alike), trade-off labels placed without
+  collisions. Figures regenerated on the laptop from the committed CSVs.
+  Remaining: Phase 5 FP/FN examples + error analysis (per-image predictions are in the bucket only:
+  /mnt/group/outputs/<exp>/<run>/eval/<suite>/*.csv.gz — copy them down once), Phase 6 deliverables.
+- 2026-12-03: Phase 5 error analysis done on the laptop WITHOUT the TPU: it only needed the committed
+  clean predictions + sweep CSVs (the bucket's per-condition predictions were not needed). `src/analysis.py`
+  (+3 tests, 36 total). Grayscale is detected from pixels (stored mode missed 167 B&W photos saved as RGB).
+  Results in "Phase 5 results — error analysis". Note: a device_commit_files call once did not take effect
+  (stale file on the laptop) — verify with md5sum after copying files over.
+- **Still needs a TPU session (~1 h):** copy the 36 checkpoints (`best.pt`, ~16 MB each) out of
+  /mnt/group before the course deletes it, and run the Phase 6 reproducibility check (re-evaluate one
+  checkpoint, match its metrics.json). Optional: 20-epoch reruns.

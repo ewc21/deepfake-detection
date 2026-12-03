@@ -1,0 +1,13 @@
+experiment,model,fpr,fnr_insight,fnr_text2img
+augment_combined,combined plain + aug,0.04903703703703704,0.12207407407407407,0.00637037037037037
+augment_combined_harmonized,combined harmonized + aug,0.04414814814814815,0.18637037037037038,0.009333333333333334
+augment_faceswap,faceswap plain + aug,0.06881481481481481,0.07044444444444443,
+augment_faceswap_harmonized,faceswap harmonized + aug,0.08637037037037038,0.11266666666666668,
+augment_text2img,text2img plain + aug,0.004222222222222222,,0.00362962962962963
+augment_text2img_harmonized,text2img harmonized + aug,0.004074074074074074,,0.0038518518518518515
+baseline_combined,combined plain,0.0485925925925926,0.10488888888888888,0.007407407407407407
+baseline_combined_harmonized,combined harmonized,0.05044444444444444,0.18192592592592594,0.007111111111111111
+baseline_faceswap,faceswap plain,0.06703703703703703,0.05851851851851852,
+baseline_faceswap_harmonized,faceswap harmonized,0.0871111111111111,0.11518518518518518,
+baseline_text2img,text2img plain,0.0028888888888888888,,0.003777777777777778
+baseline_text2img_harmonized,text2img harmonized,0.0037037037037037034,,0.0052592592592592595
