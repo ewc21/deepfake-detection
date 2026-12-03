@@ -129,8 +129,9 @@ def _shared_ylim(axes, summ: pd.DataFrame, metric: str, names: list[str]) -> Non
 
 def _title_and_legend(fig, title: str, handles, labels, top: float) -> None:
     fig.suptitle(title, x=0.01, y=0.995, ha="left", color=INK, fontsize=11)
+    # handlelength: long enough that dashed vs. solid line samples are distinguishable
     fig.legend(handles, labels, loc="upper left", ncol=min(len(labels), 6), frameon=False, fontsize=8,
-               labelcolor=INK_2, bbox_to_anchor=(0.005, top))  # own row below the title: no overlap
+               labelcolor=INK_2, bbox_to_anchor=(0.005, top), handlelength=4.5)  # own row below the title
 
 
 # ----------------------------------------------------------------------------- robustness
@@ -318,6 +319,7 @@ def plot_tradeoff(table: pd.DataFrame, path: Path) -> None:
     fig, ax = plt.subplots(figsize=(6.4, 5.0))
     fig.patch.set_facecolor(SURFACE)
     ax.set_facecolor(SURFACE)
+    labels: list[tuple[float, float, str]] = []
     for (task, harm), g in table.groupby(["train_task", "harmonized"], sort=False):
         color, marker = TASK_COLORS.get(task, INK_2), TASK_MARKER[bool(harm)]
         pts = {bool(a): (r["clean_auroc"], r["mean_corrupted_auroc"]) for a, r in
@@ -329,9 +331,25 @@ def plot_tradeoff(table: pd.DataFrame, path: Path) -> None:
             ax.plot(x, y, marker=marker, ms=9, ls="none", color=color,
                     markerfacecolor=SURFACE if aug else color, markeredgecolor=color if aug else SURFACE,
                     markeredgewidth=2, label=f"{task} {variant(harm, aug)}", zorder=3)
-            if aug:  # direct label at the augmented end of each arrow
-                ax.annotate(f"{task} ({variant(harm)})", (x, y), xytext=(6, 4), textcoords="offset points",
-                            fontsize=7, color=INK_2)
+        if True in pts:
+            labels.append((pts[True][0], pts[True][1], f"{task} ({variant(harm)})"))
+    # Direct labels at the augmented end of each arrow, placed in axes fractions so they never
+    # collide: points in the right 20% of the plot get their label on the left; a label that would
+    # sit within 4% (height) of an already placed nearby label is moved down until it is clear.
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)  # freeze limits so the fractions stay valid
+    placed: list[tuple[float, float]] = []
+    for x, y, text in sorted(labels, key=lambda t: -t[1]):
+        fx, fy = (x - x0) / (x1 - x0), (y - y0) / (y1 - y0)
+        right = fx > 0.8
+        ty = fy + 0.02
+        while any(abs(px - fx) < 0.3 and abs(py - ty) < 0.04 for px, py in placed):
+            ty -= 0.045
+        placed.append((fx, ty))
+        ax.annotate(text, (x, y), xytext=(fx - 0.025 if right else fx + 0.025, ty), textcoords="axes fraction",
+                    ha="right" if right else "left", va="center", fontsize=7.5, color=INK_2)
     ax.set_xlabel("Clean AUROC", color=INK_2, fontsize=9)
     ax.set_ylabel("Mean AUROC over 30 corrupted conditions", color=INK_2, fontsize=9)
     _style_axis(ax, "")
