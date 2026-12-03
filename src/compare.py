@@ -64,9 +64,10 @@ def _read_run(run_dir: Path) -> dict | None:
 
 
 def collect_runs(output_root: Path, experiments: list[str] | None, all_runs: bool) -> pd.DataFrame:
-    exp_dirs = sorted(p for p in output_root.iterdir() if p.is_dir() and p.name not in (OUT_NAME, "cache", "logs", "robustness", "generalization", "augmentation"))
-    if not experiments:  # smoke tests are setup checks, not results
-        exp_dirs = [p for p in exp_dirs if not p.name.startswith("smoke")]
+    exp_dirs = sorted(p for p in output_root.iterdir() if p.is_dir() and p.name not in (OUT_NAME, "cache", "logs", "robustness", "generalization", "augmentation",
+                                                                     "analysis", "reproducibility"))
+    if not experiments:  # smoke tests and reproducibility retrains are checks, not results
+        exp_dirs = [p for p in exp_dirs if not p.name.startswith(("smoke", "repro", "_quick"))]
     if experiments:
         wanted = set(experiments)
         missing = wanted - {p.name for p in exp_dirs}

@@ -26,6 +26,9 @@ If so, the machine is temporary (its disk is wiped when the session ends), so:
    `bash scripts/tpu/run_phase3.sh` in tmux (resumable; reads checkpoints from /mnt/group/outputs).
 7. Phase 4 (augmented training + its evaluation): `bash scripts/tpu/run_phase4.sh --smoke` first,
    then `bash scripts/tpu/run_phase4.sh` in tmux (resumable).
+8. Final session: `bash scripts/tpu/export_checkpoints.sh`, then `python -m src.repro_check --device tpu`
+   (optionally `--retrain baseline_faceswap`), then `collect_results.sh`. Tell the user the scp commands
+   the export script prints (they run them on their laptop).
 
 Ask the user first (these cost the group's TPU budget or are irreversible):
 - `ece661 compute start ...` / reserving hours, `ece661 compute stop ...`, `touch /tmp/ece661-busy`.
@@ -111,13 +114,14 @@ src/
   sweep.py       evaluate checkpoints under many conditions (suites in configs/eval_suites.yaml)
   report.py      robustness curves/tables + cross-task generalization table from sweep results
   analysis.py    Phase 5 error analysis: FP/FN examples, errors by image property / condition / fake type
+  repro_check.py Phase 6: re-evaluate saved checkpoints (exact match) / retrain from saved config
   metrics.py     metrics @0.5, Youden threshold, mean/std
   plots.py       ROC, confusion matrix, training curves
   models/factory.py   torchvision backbones with 1-logit head
   data/  download, scan, match, split, dedup, verify, dataset, transforms, harmonize
 scripts/tpu/   setup.sh (session setup), run_phase2.sh (resumable Phase 2 runs),
                run_phase3.sh (Phase 3+5 sweeps + report), run_phase4.sh (augmented training
-               + evaluation), collect_results.sh
+               + evaluation), export_checkpoints.sh (one tar of all checkpoints), collect_results.sh
 tests/         pytest on synthetic data (no dataset needed)
 notebooks/     exploration only
 outputs/       run outputs (only small json/csv/png/yaml/log committed)
@@ -500,7 +504,8 @@ Findings:
 - [ ] Create final visualizations for the poster.
 - [ ] Write results and limitations.
 - [ ] Document dataset bias and scope: conclusions apply primarily to celebrity face images.
-- [ ] Ensure all experiments are reproducible from saved configs and split manifests.
+- [ ] Ensure all experiments are reproducible from saved configs and split manifests. (code ready:
+      `python -m src.repro_check` on the TPU; also export the checkpoints with `export_checkpoints.sh`)
 
 ## Work log
 - 2026-11-19: Project scaffolded (code, configs, tests). Unit tests + end-to-end CLI run pass on
@@ -580,6 +585,12 @@ Findings:
   (+3 tests, 36 total). Grayscale is detected from pixels (stored mode missed 167 B&W photos saved as RGB).
   Results in "Phase 5 results — error analysis". Note: a device_commit_files call once did not take effect
   (stale file on the laptop) — verify with md5sum after copying files over.
+- 2026-12-03: Final-session tooling: `scripts/tpu/export_checkpoints.sh` (tar of best.pt + config.yaml +
+  metrics.json for every finished baseline_/augment_ run, written to /mnt/group/exports with .sha256;
+  restores with `tar -xf ... -C outputs`) and `src/repro_check.py` (re-evaluate lowest seed per experiment,
+  exact match required; optional `--retrain` from saved config into repro_<exp>, tolerance AUROC 0.005 /
+  acc 0.01). compare.py now ignores repro_*/_quick* experiments and analysis/reproducibility folders.
+  +1 test (37 total). Dry-run on CPU with synthetic data: 9/9 checks reproduced, archive verified.
 - **Still needs a TPU session (~1 h):** copy the 36 checkpoints (`best.pt`, ~16 MB each) out of
   /mnt/group before the course deletes it, and run the Phase 6 reproducibility check (re-evaluate one
   checkpoint, match its metrics.json). Optional: 20-epoch reruns.

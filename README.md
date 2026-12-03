@@ -200,6 +200,28 @@ bash scripts/tpu/collect_results.sh
   (clean AUROC vs. mean corrupted AUROC, arrow baseline → augmented). `comparison/` and
   `generalization/` include the augmented models too.
 
+### Final TPU session: save the checkpoints + reproducibility check (~1 h)
+
+The trained models exist only in the group bucket. Before the course deletes it:
+
+```bash
+# on the TPU machine (after setup.sh)
+source ~/dff_env.sh && tmux new -s final
+bash scripts/tpu/export_checkpoints.sh                 # -> /mnt/group/exports/checkpoints_<date>.tar (+ .sha256)
+python -m src.repro_check --device tpu                 # re-evaluate seed 0 of every experiment: must match exactly
+python -m src.repro_check --device tpu --retrain baseline_faceswap   # optional: retrain one model (~20 min)
+bash scripts/tpu/collect_results.sh                    # brings outputs/reproducibility/ into the repo
+
+# on your laptop (PowerShell), same host name you ssh to
+scp <ece661-host>:/mnt/group/exports/checkpoints_<date>.tar .
+scp <ece661-host>:/mnt/group/exports/checkpoints_<date>.tar.sha256 .
+Get-FileHash checkpoints_<date>.tar -Algorithm SHA256   # compare with the .sha256 file
+```
+
+Upload the `.tar` to the group's shared drive. To use the checkpoints anywhere:
+`tar -xf checkpoints_<date>.tar -C outputs` (gitignored), then e.g.
+`python -m src.evaluate --run outputs/baseline_faceswap/<run>`.
+
 ### Phase 5 error analysis (laptop, no TPU)
 
 ```bash
