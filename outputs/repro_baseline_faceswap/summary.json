@@ -1,0 +1,33 @@
+{
+  "experiment": "repro_baseline_faceswap",
+  "runs": [
+    "20261204-000731_s0_eric_chen"
+  ],
+  "metrics": {
+    "accuracy": {
+      "mean": 0.9364444444444444,
+      "std": 0.0,
+      "n": 1
+    },
+    "precision": {
+      "mean": 0.9299474605954466,
+      "std": 0.0,
+      "n": 1
+    },
+    "recall": {
+      "mean": 0.944,
+      "std": 0.0,
+      "n": 1
+    },
+    "f1": {
+      "mean": 0.9369210410233789,
+      "std": 0.0,
+      "n": 1
+    },
+    "auroc": {
+      "mean": 0.9859226419753084,
+      "std": 0.0,
+      "n": 1
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "trained_on": "combined",
+  "evaluated_on": "combined",
+  "split": "test",
+  "condition": null,
+  "checkpoint_epoch": 9,
+  "device": {
+    "device": "tpu",
+    "torch_device": "xla:0",
+    "amp_dtype": "bfloat16",
+    "grad_scaler": false,
+    "torch_version": "2.9.0+cpu",
+    "python": "3.10.12",
+    "platform": "Linux-6.8.0-1074-gcp-x86_64-with-glibc2.35",
+    "torch_xla_version": "2.9.0"
+  },
+  "n": 9000,
+  "threshold": 0.5,
+  "accuracy": 0.9282222222222222,
+  "precision": 0.9479311947931195,
+  "recall": 0.9062222222222223,
+  "f1": 0.9266075891842763,
+  "auroc": 0.9809836049382716,
+  "confusion_matrix": [
+    [
+      4276,
+      224
+    ],
+    [
+      422,
+      4078
+    ]
+  ]
+}

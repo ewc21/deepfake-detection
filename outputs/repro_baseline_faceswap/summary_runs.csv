@@ -1,0 +1,2 @@
+run,seed,device,best_epoch,val_optimal_threshold,test_accuracy,test_precision,test_recall,test_f1,test_auroc
+20261204-000731_s0_eric_chen,0,tpu,10,0.479907363653183,0.9364444444444444,0.9299474605954466,0.944,0.9369210410233789,0.9859226419753084
