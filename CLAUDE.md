@@ -462,7 +462,8 @@ Findings:
 - [x] Report identity overlap across splits.
 - [x] Decide geometry handling: keep plain resize (fakes are squashed full frames; no centre crop).
 - [x] Add the `--harmonize` switch (real images get the fakes' 512×512 + JPEG q75 processing).
-- [ ] Optional: grayscale check + metadata-only shortcut baseline (see "Still open").
+- [x] Grayscale check — done in Phase 5 (pixel-based; grayscale real photos are NOT flagged more).
+- [ ] Optional: metadata-only shortcut baseline (classifier on size/format/mode only).
 
 ## Phase 2 — Baseline Models
 - [x] First TPU session: setup.sh + `run_phase2.sh --smoke`; fix any TPU-path issues; time one full run.
@@ -474,7 +475,9 @@ Findings:
 - [x] Compare clean test performance across all models (`outputs/comparison/`; see "Phase 2 results").
 - [x] Save checkpoints, metrics, ROC curves, and confusion matrices (18/18 runs; checkpoints in the group bucket).
 - [ ] Optional: re-run faceswap + combined with `--set train.epochs=20` (not converged at 10; ~4 TPU h).
-- [ ] Cleanup: `git rm -r` the two incomplete run folders listed under "Phase 2 results".
+- [ ] Cleanup: `git rm -r` the two incomplete run folders listed under "Phase 2 results". (Removed in
+      2bb8c7d but re-added by collect_results.sh in "phase 3 outputs"; the script now skips unfinished
+      runs, so removing them again is final.)
 
 ## Phase 3 — Robustness Evaluation
 - [x] Implement JPEG compression at several severity levels.
@@ -504,8 +507,8 @@ Findings:
 - [ ] Create final visualizations for the poster.
 - [ ] Write results and limitations.
 - [ ] Document dataset bias and scope: conclusions apply primarily to celebrity face images.
-- [ ] Ensure all experiments are reproducible from saved configs and split manifests. (code ready:
-      `python -m src.repro_check` on the TPU; also export the checkpoints with `export_checkpoints.sh`)
+- [x] Ensure all experiments are reproducible from saved configs and split manifests.
+      (`outputs/reproducibility/repro_check.md`: 13/13 reproduced — see work log 2026-12-03)
 
 ## Work log
 - 2026-11-19: Project scaffolded (code, configs, tests). Unit tests + end-to-end CLI run pass on
@@ -591,6 +594,19 @@ Findings:
   exact match required; optional `--retrain` from saved config into repro_<exp>, tolerance AUROC 0.005 /
   acc 0.01). compare.py now ignores repro_*/_quick* experiments and analysis/reproducibility folders.
   +1 test (37 total). Dry-run on CPU with synthetic data: 9/9 checks reproduced, archive verified.
-- **Still needs a TPU session (~1 h):** copy the 36 checkpoints (`best.pt`, ~16 MB each) out of
+- 2026-12-03: Final TPU session: checkpoints exported and downloaded via WSL (`scp` from Windows
+  PowerShell cannot resolve the ece661-* host alias — it lives in WSL's ~/.ssh/config) to
+  Downloads/checkpoints_20261203.tar (36 runs, sha256 verified); user uploads it to the shared drive.
+  Reproducibility (commit "Reproducibility check", run on the TPU): 13/13 reproduced. Re-evaluating
+  seed 0 of all 12 experiments from checkpoint + saved config + committed manifests gives IDENTICAL
+  metrics (max diff 0, same confusion matrices); retraining baseline_faceswap seed 0 from its saved
+  config (experiment repro_baseline_faceswap) gave a bit-identical result (test AUROC 0.985923, acc
+  0.936444) — i.e. TPU training here is deterministic, not just evaluation.
+  Gotcha: collect_results.sh copied the TPU's report figures (made with older report code) over the
+  fixed laptop figures; regenerated with `python -m src.report` on the laptop. After collecting, rerun
+  the report locally if report code changed since the TPU run.
+  collect_results.sh now skips run folders without metrics.json (unfinished runs had been re-added).
+  `.gitignore` now ignores *.tar / *.tar.sha256.
+- **(Done 2026-12-03 except reproducibility results)** copy the 36 checkpoints (`best.pt`, ~16 MB each) out of
   /mnt/group before the course deletes it, and run the Phase 6 reproducibility check (re-evaluate one
   checkpoint, match its metrics.json). Optional: 20-epoch reruns.

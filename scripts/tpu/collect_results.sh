@@ -23,7 +23,11 @@ for p in src.rglob("*"):
     rel = p.relative_to(src)
     if not p.is_file() or p.suffix not in keep or skip_dirs & set(rel.parts):
         continue
-    if rel.parts[0].startswith("smoke"):   # smoke tests are setup checks, not results
+    if rel.parts[0].startswith(("smoke", "_quick")):   # smoke tests are setup checks, not results
+        continue
+    # run folders (<experiment>/<run>/...) of runs that never finished (no metrics.json), e.g. cut off
+    # by an expired session: skip them so they don't clutter the repo
+    if len(rel.parts) >= 3 and rel.parts[1][:8].isdigit() and not (src / rel.parts[0] / rel.parts[1] / "metrics.json").exists():
         continue
     out = dst / rel
     if out.exists() and out.stat().st_size == p.stat().st_size:

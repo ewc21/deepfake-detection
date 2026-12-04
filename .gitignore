@@ -2,6 +2,8 @@
 dataset/
 _zips/
 *.zip
+*.tar
+*.tar.sha256
 
 # --- Per-person local settings ---
 configs/local.yaml
