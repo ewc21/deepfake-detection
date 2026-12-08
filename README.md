@@ -265,3 +265,10 @@ python -m pytest -q          # synthetic data; no dataset needed
 
 Conclusions apply primarily to celebrity face images (IMDB-WIKI); see `CLAUDE.md` for
 assumptions, the split design, and the project TODO list.
+
+## License
+
+The code in this repository is released under the [MIT License](LICENSE).
+The DeepFakeFace images are not included; they are distributed by their authors
+(Hugging Face `OpenRL/DeepFakeFace`) under their own license, and the real photos
+come from IMDB-WIKI.

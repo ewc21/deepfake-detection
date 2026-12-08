@@ -1,0 +1,402 @@
+\documentclass{article}
+
+\PassOptionsToPackage{numbers, compress}{natbib}
+% "preprint" shows the author names and no line numbers (course report, not a blind submission).
+\usepackage[preprint]{neurips_2026}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+
+\newcommand{\fs}{\textsc{face-swap}}
+\newcommand{\tti}{\textsc{generated}}
+\newcommand{\cmb}{\textsc{combined}}
+
+\title{Detecting Face Swaps and AI-Generated Faces:\\Robustness, Shortcuts and Generalization on DeepFakeFace}
+
+\author{%
+  Eric Chen \\
+  Department of Electrical and Computer Engineering\\
+  Duke University\\
+  \texttt{ewc21@duke.edu} \\
+  % \And
+  % [Teammate name] \\
+  % Duke University \\
+  % \texttt{[email]} \\
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Deepfake detectors often reach near-perfect scores on benchmarks, yet real images are recompressed and resized when shared, new generators keep appearing, and datasets can contain shortcuts. We study these three threats with lightweight ImageNet-pretrained EfficientNet-B0 detectors on DeepFakeFace (DFF): 30{,}000 real celebrity photos with InsightFace face swaps, Stable Diffusion text-to-image faces and Stable Diffusion inpaintings. We build leakage-free splits (a face swap's filename names its identity donor, while its pixels come from a different real photo) and identify a processing-history shortcut: every fake is a $512\times512$ JPEG at quality 75, whereas real photos come in 9{,}202 sizes and several formats. A ``harmonize'' control that gives real photos the same processing reveals that part of the face-swap score (accuracy $0.937\to0.899$) and most of the apparent generalization to unseen inpainting (AUROC $0.765\to0.504$) came from this shortcut. Generated faces are detected almost perfectly (AUROC $1.000$) and robustly, whereas face-swap detectors degrade sharply under noise, blur, downscaling and strong JPEG compression; noise in particular lets fakes pass as real. Training with random mild corruptions raises mean corrupted AUROC by $0.007$--$0.029$ while changing clean AUROC by at most $0.002$, but it does not help transfer across manipulation types, which is essentially absent. All 36 models (12 settings $\times$ 3 seeds) were re-evaluated from saved checkpoints with identical results.
+\end{abstract}
+
+\section{Introduction}
+
+Face swaps and fully generated faces are now cheap to produce and hard to recognise by eye. Published detectors frequently report near-perfect accuracy on curated benchmarks, but three gaps separate a benchmark score from a reliable detector. First, images shared online are compressed, resized, cropped and filtered, which can erase the subtle traces detectors rely on. Second, new generators appear continuously, so a detector meets manipulation types it was never trained on. Third, datasets can contain \emph{shortcuts}~\citep{geirhos2020shortcut}: incidental differences between the real and fake classes that a model can exploit without learning anything about the manipulation itself.
+
+We study all three on the DeepFakeFace (DFF) dataset~\citep{song2023dff} with a deliberately simple, reproducible pipeline: an ImageNet-pretrained EfficientNet-B0~\citep{tan2019efficientnet} fine-tuned as a binary real/fake classifier. We ask four questions:
+\begin{enumerate}
+  \item[\textbf{Q1}] How well do lightweight pretrained CNNs detect face swaps compared with fully generated faces?
+  \item[\textbf{Q2}] Does one combined detector match task-specific detectors?
+  \item[\textbf{Q3}] How much do realistic image transformations degrade detection, and does augmentation training recover robustness, at what clean-accuracy cost?
+  \item[\textbf{Q4}] Do detectors generalize across manipulation types, and to an unseen one (inpainting)?
+\end{enumerate}
+
+\paragraph{Contributions.}
+(i) A leakage-free split of DFF: we show that a face swap's filename identifies the identity donor while its pixels come from a different real photo, and group images by identity \emph{and} perceptual hash so that no near-duplicate crosses splits.
+(ii) The identification of a processing-history shortcut in DFF and a simple \emph{harmonize} control that removes it, which changes the conclusions about face-swap accuracy and about generalization to inpainting.
+(iii) A robustness study of 6 corruptions $\times$ 5 severities, showing that errors go in opposite directions for different corruptions, and an augmentation study showing large robustness gains at negligible clean cost.
+(iv) A cross-type generalization study and error analysis, with all 36 models reproduced exactly from saved checkpoints.
+
+\section{Related work}
+
+\citet{song2023dff} introduced DFF and evaluated a single detector (RECCE) for cross-generator generalization and robustness to degradations; we use the same data but control for leakage and for the processing shortcut, and compare specialist and combined detectors. FaceForensics++~\citep{rossler2019faceforensics} and the DeepFake Detection Challenge~\citep{dolhansky2020dfdc} established large face-manipulation benchmarks, mostly for video face swaps. \citet{wang2020cnn} showed that a classifier trained on one GAN generalizes surprisingly well to others when trained with blur and JPEG augmentation, while \citet{corvi2023detection} found that detectors for GAN images transfer poorly to diffusion-generated images. \citet{hendrycks2019benchmarking} standardized evaluation under common corruptions at graded severities, which our robustness protocol follows in spirit. \citet{geirhos2020shortcut} describe shortcut learning in general; our harmonize experiment is a concrete instance for deepfake data.
+
+\section{Data and leakage-free splits}
+\label{sec:data}
+
+\paragraph{Dataset.} DFF~\citep{song2023dff} contains four sets of 30{,}000 images in the IMDB-WIKI~\citep{rothe2018imdbwiki} directory layout (Table~\ref{tab:data}). Real images (\texttt{wiki}) are celebrity photos; fakes are face swaps made with InsightFace~\citep{insightface} (\texttt{insight}), faces generated by Stable Diffusion v1.5~\citep{rombach2022ldm} from text (\texttt{text2img}), and faces edited by Stable Diffusion inpainting (\texttt{inpainting}). We verified all 120{,}000 files: none is corrupted, and every fake has a real image with the same relative path.
+
+\begin{table}[t]
+  \caption{DeepFakeFace image sets and how each detector uses them. Inpainting is never used for training.}
+  \label{tab:data}
+  \centering
+  \small
+  \begin{tabular}{llll}
+    \toprule
+    Image set (30{,}000 each) & Source & Label & Used to train \\
+    \midrule
+    Real celebrity photos & IMDB-WIKI & real & all detectors \\
+    Face swaps & InsightFace & fake & \fs, \cmb \\
+    Generated faces & Stable Diffusion v1.5 & fake & \tti, \cmb \\
+    Inpainted faces & SD inpainting & fake & none (test only) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Filename $\neq$ pixels.} A face swap's filename names the identity \emph{donor}, but its pose, body and background come from a different real \emph{target} photo. Measured with a 64-bit perceptual hash (pHash), a swap and its same-named real photo have a median Hamming distance of 32 (unrelated), whereas 22{,}172 of 30{,}000 swaps lie within distance 6 of \emph{some other} real photo (11{,}590 at distance 0). Inpaintings do match their same-named source (median distance 4), and generated faces match no real photo (nearest distance usually 12--16). Splitting by filename would therefore place a target photo in training and its swap in test.
+
+\paragraph{Leakage-free grouping.} We group real sources with union--find: two sources join a group if they share a person ID or if any two images of any type standing for them lie within pHash distance $\le 6$. The threshold comes from the data: unrelated generated faces fall within distance 6 of a real photo only 6 times in 30{,}000. This yields 18{,}382 groups (7{,}285 singletons, 10{,}786 pairs, largest 15 sources). Whole groups are assigned to a 70/15/15 train/validation/test split (21{,}001 / 4{,}499 / 4{,}500 sources), and every fake inherits the split of its source, for all fake types. The resulting splits contain 0 exact (SHA-256) and 0 near-duplicate pairs across splits in every task; with filename-only grouping there were 16{,}755.
+
+\paragraph{Tasks.} Each source contributes one real and one fake image, so every task is exactly balanced. \fs{} uses face swaps, \tti{} uses generated faces, and \cmb{} splits each split's sources 50/50 between the two fake types, so it sees half as many face swaps as \fs{} (10{,}500 vs.\ 21{,}000 in training). All tasks share the same 4{,}500 real test photos, which makes cross-task evaluation (Section~\ref{sec:general}) directly comparable.
+
+\paragraph{The processing-history shortcut.} All fakes are $512\times512$ RGB JPEGs: the full real frame was squashed (aspect ratio not preserved) to $512\times512$, manipulated, and saved with the standard IJG quality-75 tables and 4:2:0 chroma subsampling (450/450 sampled fakes). Real photos are untouched originals with 9{,}202 distinct sizes (68--1300 px wide) and include PNG (1{,}005), GIF (36) and MPO (7) files, 2{,}840 grayscale and 664 RGBA images, all with a \texttt{.jpg} extension. A detector can therefore separate the classes by resampling and compression traces alone.
+
+\section{Method}
+\label{sec:method}
+
+\paragraph{Model and training.} Each detector is an ImageNet-pretrained~\citep{deng2009imagenet} EfficientNet-B0~\citep{tan2019efficientnet} with a single-logit head ($\sigma(\cdot)=P(\text{fake})$, binary cross-entropy), fully fine-tuned with AdamW~\citep{loshchilov2019adamw} (learning rate $10^{-4}$, weight decay $0.01$), batch size 64, for at most 10 epochs with early stopping on validation AUROC (patience 3); the checkpoint with the best validation AUROC is kept. Images are resized to $224\times224$ without cropping and normalized with ImageNet statistics. Because fakes are squashed full frames, we deliberately do \emph{not} center-crop or pad: that would leave real images undistorted while fakes stay squashed, creating a new geometric shortcut. Baselines use no augmentation (not even flips). Headline metrics use a fixed threshold of $0.5$. Every setting is trained with seeds 0, 1, 2 and we report mean $\pm$ sample standard deviation.
+
+\paragraph{Harmonize control.} To measure reliance on the processing shortcut, the \emph{harmonized} variant gives \emph{real} images exactly the fakes' processing before the normal transform, in training and evaluation: a bicubic full-frame resize to $512\times512$ (bicubic best reproduces swaps from their targets: median absolute error 1.07 outside the face vs.\ 2.17 bilinear) followed by an in-memory JPEG round trip at quality 75 with 4:2:0 subsampling. Fakes are left untouched, since re-encoding them would add a second compression only they have. The step is deterministic, so it is a preprocessing choice, not augmentation. The gap between a \emph{plain} and a harmonized model estimates how much the plain model relied on processing traces.
+
+\paragraph{Corruptions.} Six test-time corruptions are applied to the PIL image at native resolution, before resizing: JPEG compression (quality 90, 70, 50, 30, 10), downscaling followed by bicubic upscaling (factor 0.75, 0.5, 0.35, 0.25, 0.125), center crop (kept fraction 0.9--0.5), Gaussian blur ($\sigma$ = 0.5, 1, 2, 3, 5), brightness ($\times$0.5, 0.7, 1.3, 1.6, 2.0) and Gaussian noise ($\sigma$ = 2, 5, 10, 20, 40 on the 0--255 scale). Blur and noise strengths are defined at $512\times512$ and scaled by $\sqrt{wh}/512$, so a level has the same effect after the final resize on real images of any size and on fakes; JPEG acts on the native $8\times8$ blocks. Test corruptions are deterministic (noise is seeded from the image content).
+
+\paragraph{Augmentation training.} Augmented models use the same settings, except that each training image receives, with probability 0.5, one corruption chosen uniformly from the six, with strength drawn uniformly from a mild range (JPEG quality 30--95, downscale 0.35--1.0, crop 0.7--1.0, blur $\sigma\le2$, brightness 0.7--1.3, noise $\sigma\le10$). This covers roughly test levels 1--3; levels 4--5 are never seen during training.
+
+\paragraph{Evaluation and compute.} We report AUROC (threshold-free) and accuracy at $0.5$, plus recall per fake type. The 36 models are 3 tasks $\times$ \{plain, harmonized\} $\times$ \{baseline, augmented\} $\times$ 3 seeds. Everything ran on a single Google TPU v6e chip (bf16, PyTorch/XLA 2.9); one epoch takes about 2 minutes, one model at most about 20 minutes, and the 31-condition robustness sweep of 18 models about 2.3 hours.
+
+\section{Results}
+
+\subsection{Clean detection (Q1, Q2)}
+\label{sec:clean}
+
+\begin{table}[t]
+  \caption{Clean test results (mean $\pm$ std over 3 seeds). Swap / generated recall: share of each fake type detected at threshold 0.5; specificity: share of real photos accepted.}
+  \label{tab:clean}
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llccccc}
+    \toprule
+    Detector & Variant & Accuracy & AUROC & Specificity & Swap recall & Gen.\ recall \\
+    \midrule
+    \fs & plain      & $0.9372\pm0.0007$ & $0.9863\pm0.0004$ & 0.933 & 0.942 & -- \\
+    \fs & harmonized & $0.8989\pm0.0009$ & $0.9702\pm0.0005$ & 0.913 & 0.885 & -- \\
+    \tti & plain      & $0.9967\pm0.0007$ & $0.9998\pm0.0001$ & 0.997 & -- & 0.996 \\
+    \tti & harmonized & $0.9955\pm0.0013$ & $0.9998\pm0.0001$ & 0.996 & -- & 0.995 \\
+    \cmb & plain      & $0.9476\pm0.0026$ & $0.9900\pm0.0003$ & 0.951 & 0.895 & 0.993 \\
+    \cmb & harmonized & $0.9275\pm0.0009$ & $0.9809\pm0.0004$ & 0.950 & 0.818 & 0.993 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:clean} answers Q1. Generated faces are almost perfectly detectable (AUROC $0.9998$), and harmonizing does not change this, so the \tti{} detector relies on genuine generator artefacts rather than processing traces. Face swaps are harder: the plain \fs{} detector reaches 0.937 accuracy and 0.986 AUROC, but harmonizing costs 3.8 accuracy points and 0.016 AUROC. Part of the plain face-swap score therefore came from the processing shortcut, and we regard the harmonized numbers as the more honest estimate.
+
+For Q2, the \cmb{} detector matches the specialists in AUROC on each fake type (0.980 vs.\ 0.986 on swaps, 0.999 vs.\ 1.000 on generated faces; Table~\ref{tab:general}), but its overall accuracy hides weaker face-swap detection: it catches 89.5\% of swaps vs.\ 94.2\% for \fs{} (81.8\% vs.\ 88.5\% harmonized). This is confounded with \cmb{} seeing half as many swaps in training. Seed-to-seed spread is small ($\le0.003$), but it reflects only initialization and batch order on one fixed split.
+
+\subsection{Robustness to everyday corruptions (Q3)}
+\label{sec:robust}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/corruption_examples.pdf}
+  \caption{One generated test face at the strongest level of each corruption. The number is the \cmb{} detector's AUROC over \emph{all} test images at that level (plain, mean of 3 seeds); copper marks values below 0.85. Under noise $\sigma{=}40$ the face still looks natural to a person, yet the detector is at chance.}
+  \label{fig:examples}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/robustness_auroc.png}
+  \caption{Test AUROC versus corruption severity (stronger to the right) for the six baseline detectors. Solid = plain, dashed = harmonized; bands show $\pm1$ std over seeds; the dotted vertical line marks the clean condition and the dashed horizontal line chance.}
+  \label{fig:robust}
+\end{figure}
+
+\begin{table}[t]
+  \caption{AUROC of baseline detectors at selected corruption levels (mean over 3 seeds; P = plain, H = harmonized). The largest seed std over all conditions is 0.043.}
+  \label{tab:robust}
+  \centering
+  \small
+  \begin{tabular}{lcccccc}
+    \toprule
+    & \multicolumn{2}{c}{\fs} & \multicolumn{2}{c}{\tti} & \multicolumn{2}{c}{\cmb} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+    Condition & P & H & P & H & P & H \\
+    \midrule
+    Clean & 0.986 & 0.970 & 1.000 & 1.000 & 0.990 & 0.981 \\
+    JPEG $q{=}50$ & 0.918 & 0.955 & 0.999 & 0.999 & 0.937 & 0.965 \\
+    JPEG $q{=}10$ & 0.794 & 0.851 & 0.984 & 0.985 & 0.796 & 0.800 \\
+    Downscale $\times0.25$ & 0.936 & 0.877 & 0.998 & 0.998 & 0.955 & 0.918 \\
+    Downscale $\times0.125$ & 0.830 & 0.701 & 0.950 & 0.976 & 0.829 & 0.677 \\
+    Center crop 0.5 & 0.878 & 0.896 & 0.987 & 0.990 & 0.913 & 0.925 \\
+    Blur $\sigma{=}2$ & 0.925 & 0.823 & 0.998 & 0.998 & 0.952 & 0.893 \\
+    Blur $\sigma{=}5$ & 0.749 & 0.631 & 0.954 & 0.962 & 0.798 & 0.680 \\
+    Brightness $\times0.5$ & 0.948 & 0.962 & 0.998 & 0.997 & 0.957 & 0.957 \\
+    Brightness $\times2.0$ & 0.908 & 0.875 & 0.988 & 0.989 & 0.931 & 0.896 \\
+    Noise $\sigma{=}20$ & 0.833 & 0.865 & 0.992 & 0.992 & 0.852 & 0.840 \\
+    Noise $\sigma{=}40$ & 0.642 & 0.660 & 0.860 & 0.863 & 0.506 & 0.540 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Figures~\ref{fig:examples} and~\ref{fig:robust} and Table~\ref{tab:robust} show that the \tti{} detector is robust to nearly everything; only noise $\sigma{=}40$ and downscaling by 0.125 hurt it noticeably. The \fs{} and \cmb{} detectors degrade strongly under blur, strong downscaling, noise and JPEG quality 10, and the plain \cmb{} detector is at chance under noise $\sigma{=}40$.
+
+\paragraph{Errors go in opposite directions.} Splitting errors into specificity and recall reveals two failure modes. Noise, strong JPEG and brightness changes make \emph{fakes pass as real}: at noise $\sigma{=}20$ the plain \fs{} detector's swap recall falls from 0.94 to 0.40 while its specificity stays near 0.94, an evasion risk, since an attacker could hide a swap by adding noise. Blur ($\sigma{=}3$) and downscaling ($\times0.125$) instead make \emph{real photos look fake} to \fs{} and \cmb{} (specificity $0.93\to0.30$--$0.62$), whereas the \tti{} detector misses blurred or downscaled generated faces (recall 0.12--0.58). Accuracy falls much further than AUROC throughout, so the fixed 0.5 threshold becomes miscalibrated even where the ranking survives.
+
+\paragraph{Plain vs.\ harmonized.} Harmonized models are more robust to JPEG and light noise (\fs{} JPEG $q{=}50$: 0.955 vs.\ 0.918) but much more fragile to blur and downscaling (blur $\sigma{=}3$: 0.718 vs.\ 0.861; downscale 0.125: 0.701 vs.\ 0.830). Our hypothesis is that plain models partly read compression traces, which recompression scrambles, whereas harmonized models rely on fine blending detail around the swapped face, which blur erases. One anomaly is unexplained: plain \fs{} AUROC is lower at JPEG $q{=}50$ (0.918) than at $q{=}30$ (0.933), consistently in all three seeds; it may interact with the fakes' own quality-75 encoding.
+
+\subsection{Augmentation training (Q3)}
+\label{sec:aug}
+
+\begin{table}[t]
+  \caption{Augmentation training: AUROC of baseline $\rightarrow$ augmented models (mean over 3 seeds). Corrupted = mean over the 30 corrupted conditions; worst = lowest single condition.}
+  \label{tab:aug}
+  \centering
+  \small
+  \begin{tabular}{llcccccc}
+    \toprule
+    Detector & Variant & \multicolumn{2}{c}{Clean} & \multicolumn{2}{c}{Corrupted (mean)} & \multicolumn{2}{c}{Worst condition} \\
+    \cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+    & & base $\rightarrow$ aug & $\Delta$ & base $\rightarrow$ aug & $\Delta$ & base & aug \\
+    \midrule
+    \fs & plain      & 0.986 $\rightarrow$ 0.984 & $-0.002$ & 0.921 $\rightarrow$ 0.943 & $+0.023$ & 0.642 & 0.683 \\
+    \fs & harmonized & 0.970 $\rightarrow$ 0.971 & $+0.001$ & 0.902 $\rightarrow$ 0.925 & $+0.023$ & 0.631 & 0.694 \\
+    \tti & plain      & 1.000 $\rightarrow$ 1.000 & $+0.000$ & 0.990 $\rightarrow$ 0.998 & $+0.008$ & 0.860 & 0.977 \\
+    \tti & harmonized & 1.000 $\rightarrow$ 1.000 & $-0.000$ & 0.991 $\rightarrow$ 0.998 & $+0.007$ & 0.863 & 0.974 \\
+    \cmb & plain      & 0.990 $\rightarrow$ 0.989 & $-0.001$ & 0.929 $\rightarrow$ 0.949 & $+0.020$ & 0.506 & 0.569 \\
+    \cmb & harmonized & 0.981 $\rightarrow$ 0.980 & $-0.001$ & 0.912 $\rightarrow$ 0.940 & $+0.029$ & 0.540 & 0.654 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.62\textwidth]{figures/augmentation_tradeoff.png}
+  \caption{Clean vs.\ corrupted AUROC. Each arrow goes from a baseline detector (filled) to the same detector trained with augmentation (hollow); circle = plain, square = harmonized. Arrows point almost straight up: robustness improves at essentially no clean cost. The \tti{} points overlap at the top right.}
+  \label{fig:tradeoff}
+\end{figure}
+
+Augmentation answers the second half of Q3 favourably (Table~\ref{tab:aug}, Figure~\ref{fig:tradeoff}). Clean AUROC changes by at most 0.002, while mean corrupted AUROC rises by 0.007--0.029; 162 of 180 corrupted model--condition pairs improve and only one worsens by more than 0.01 (plain \cmb, blur $\sigma{=}5$: $-0.018$). Accuracy at 0.5 changes by $-0.007$ to $+0.002$ on clean images and rises by 0.03--0.06 on corrupted ones. Surprisingly, gains are \emph{larger} at the unseen strengths (levels 4--5) than at the trained ones: for \fs{} and \cmb{} the mean $\Delta$AUROC is $+0.03$ to $+0.06$ at levels 4--5 vs.\ $+0.001$ to $+0.013$ at levels 1--3. The \tti{} detector becomes almost fully robust (worst case $0.86\rightarrow0.97$--$0.98$). Harmonized models' blur fragility is reduced but not removed (\fs{} blur $\sigma{=}3$: $0.718\rightarrow0.851$, vs.\ 0.937 for plain + augmentation), and the hardest conditions stay hard for face swaps (noise $\sigma{=}40$: 0.57--0.70; blur $\sigma{=}5$: 0.69--0.78). Augmentation also changes the error direction: for plain \fs{} and \cmb{} under strong blur and downscaling, false alarms on real photos disappear ($\Delta$FPR $\approx 0$) but blurred fakes are now accepted as real ($\Delta$FNR $+0.36$ to $+0.59$), so similar AUROC hides opposite mistakes.
+
+\subsection{Generalization across manipulation types (Q4)}
+\label{sec:general}
+
+\begin{table}[t]
+  \caption{Cross-type generalization: test AUROC of each detector (row) on each fake type (column), mean $\pm$ std over 3 seeds. All columns share the same 4{,}500 real test photos; the diagonal is in-distribution. Inpainting is never seen in training.}
+  \label{tab:general}
+  \centering
+  \small
+  \begin{tabular}{llccc}
+    \toprule
+    Trained on & Variant & Face swaps & Generated & Inpainting (unseen) \\
+    \midrule
+    \fs & plain           & $\mathbf{0.986}$ & $0.617\pm0.013$ & $0.765\pm0.006$ \\
+    \fs & harmonized      & $\mathbf{0.970}$ & $0.377\pm0.035$ & $0.504\pm0.010$ \\
+    \fs & plain + aug     & $\mathbf{0.984}$ & $0.571\pm0.046$ & $0.728\pm0.020$ \\
+    \fs & harmonized + aug & $\mathbf{0.971}$ & $0.398\pm0.012$ & $0.509\pm0.005$ \\
+    \midrule
+    \tti & plain           & $0.570\pm0.011$ & $\mathbf{1.000}$ & $0.782\pm0.014$ \\
+    \tti & harmonized      & $0.502\pm0.013$ & $\mathbf{1.000}$ & $0.723\pm0.019$ \\
+    \midrule
+    \cmb & plain           & $0.980\pm0.001$ & $0.999\pm0.000$ & $0.855\pm0.003$ \\
+    \cmb & harmonized      & $0.960\pm0.001$ & $0.998\pm0.001$ & $0.628\pm0.003$ \\
+    \cmb & plain + aug     & $0.977\pm0.000$ & $0.999\pm0.000$ & $0.814\pm0.008$ \\
+    \cmb & harmonized + aug & $0.960\pm0.002$ & $0.998\pm0.000$ & $0.625\pm0.009$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:general} answers Q4 negatively. There is essentially no transfer between face swaps and generated faces (AUROC 0.57--0.62 for plain models). The harmonized \fs{} detector even scores 0.38 on generated faces, i.e.\ \emph{below} chance: it rates generated faces as more real than real photos.
+
+On unseen inpainting, plain detectors appear to generalize (0.77--0.86). However, inpainted fakes share the fakes' $512$\,px JPEG-75 processing, and once real images are harmonized the \fs{} detector drops to chance (0.504) and \cmb{} to 0.628. Most of the apparent generalization of these detectors to inpainting therefore came from the processing shortcut. The \tti{} detector keeps 0.72 when harmonized; we hypothesize that inpainting, also a Stable Diffusion model, shares some generator traces, but we have not tested this directly. Augmentation does not improve cross-type transfer and even \emph{lowers} plain models' inpainting AUROC (\fs{} $0.765\to0.728$, \cmb{} $0.855\to0.814$) while leaving harmonized models unchanged ($0.504\to0.509$, $0.628\to0.625$), consistent with augmentation scrambling the processing traces that plain models had used to ``detect'' inpainting.
+
+\subsection{Error analysis}
+\label{sec:errors}
+
+Fake type matters most: on clean data the \cmb{} detector misses 10.5\% of swaps but only 0.7\% of generated faces (18.2\% vs.\ 0.7\% harmonized), and augmentation does not change this. Clean false-positive rates on real photos are 0.067--0.087 for \fs, 0.044--0.050 for \cmb{} and at most 0.004 for \tti. Most individual mistakes are borderline rather than systematic: only 15--42\% of images misclassified by some seed are misclassified by all three (e.g.\ 319 of 850 for plain \fs).
+
+Image properties have modest effects on false positives. Grayscale photos (612 by pixel content, of which 167 are stored as RGB) are \emph{not} flagged more often (plain \fs: 0.063 vs.\ 0.068 for colour). Non-portrait photos are flagged more (plain \fs: 0.058 portrait vs.\ 0.085 square-ish and 0.089 landscape), as are photos taken in 1970--1999 (0.105 vs.\ 0.055 for 2010 onward; $n=389$). Qualitatively, the most confident face-swap false positives are real photos in which the face is small (full-body, sports and stage shots), and false negatives include swaps in group photos, old black-and-white photos and partly covered faces. The \tti{} detector's few false positives are non-photographic or heavily retouched images (e.g.\ a comic-book cover), which also shows that the ``real'' IMDB-WIKI class contains some non-photographs. Per-condition error heatmaps are in Appendix~\ref{app:errors}.
+
+\subsection{Reproducibility}
+
+Re-evaluating seed 0 of all 12 settings from the saved checkpoint, saved configuration and committed split manifests reproduced the stored test metrics exactly (maximum absolute difference 0, identical confusion matrices). Retraining one model (plain \fs, seed 0) from its saved configuration on the TPU gave a bit-identical result (AUROC 0.985923, accuracy 0.936444), so 13 of 13 checks passed.
+
+\section{Discussion and limitations}
+
+\paragraph{Discussion.} Our results suggest three practical lessons. First, benchmark scores can overstate reliability: on DFF, part of the face-swap score and most of the apparent generalization to inpainting came from file processing rather than from the manipulation, and only a targeted control (harmonize) revealed it. Dataset-specific shortcuts should be checked before conclusions are drawn. Second, detectors are tied to the manipulation type they were trained on; a combined detector covers both types it saw at nearly specialist quality, but covering a new generator requires its data. Third, training with realistic corruptions is cheap and effective for robustness, including beyond the trained strengths, but it neither closes the gap for the hardest conditions nor helps across manipulation types.
+
+\paragraph{Limitations.} All images are celebrity photos from IMDB-WIKI, so conclusions may not transfer to everyday photos, video frames or other generators. We use one fixed data split, so seed-to-seed standard deviations understate uncertainty from data variation. Face-swap and \cmb{} models had not converged at the 10-epoch cap (best epoch was 10 in all plain runs), so their scores are ``after 10 epochs''. The fixed 0.5 threshold is miscalibrated under corruption, and validation-optimal thresholds varied widely across seeds (0.16--0.84). Harmonize removes the resolution and JPEG differences we measured but may not remove every processing difference between the classes. We studied one architecture.
+
+\paragraph{Broader impact.} Better-understood detectors can help platforms and fact-checkers flag manipulated faces; our finding that noise can make fakes pass as real is a known evasion route that we report so that detectors are evaluated against it. The dataset contains identifiable public figures; we show no real photographs in this report.
+
+\section{Conclusion}
+
+With a simple, reproducible EfficientNet-B0 pipeline on leakage-free DeepFakeFace splits, generated faces are almost perfectly detectable, whereas face swaps are harder and partly detected through a processing shortcut. Everyday corruptions degrade face-swap detectors sharply, noise in particular letting fakes through, and corruption augmentation recovers much of this at negligible clean cost. Detectors do not transfer across manipulation types, and apparent generalization to unseen inpainting largely disappears once the shortcut is removed. Future work should test more generators and video, calibrate thresholds under distribution shift, and train longer.
+
+\begin{ack}
+Experiments were run on the TPU allocation of Duke ECE 661. The authors declare no competing interests.
+\end{ack}
+
+\begin{thebibliography}{99}
+\small
+
+\bibitem[Corvi et~al.(2023)]{corvi2023detection}
+R.~Corvi, D.~Cozzolino, G.~Zingarini, G.~Poggi, K.~Nagano, and L.~Verdoliva.
+\newblock On the detection of synthetic images generated by diffusion models.
+\newblock In \emph{IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)}, 2023.
+
+\bibitem[Deng et~al.(2009)]{deng2009imagenet}
+J.~Deng, W.~Dong, R.~Socher, L.-J. Li, K.~Li, and L.~Fei-Fei.
+\newblock {ImageNet}: A large-scale hierarchical image database.
+\newblock In \emph{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, 2009.
+
+\bibitem[Dolhansky et~al.(2020)]{dolhansky2020dfdc}
+B.~Dolhansky, J.~Bitton, B.~Pflaum, J.~Lu, R.~Howes, M.~Wang, and C.~Canton~Ferrer.
+\newblock The {DeepFake} Detection Challenge ({DFDC}) dataset.
+\newblock \emph{arXiv preprint arXiv:2006.07397}, 2020.
+
+\bibitem[Geirhos et~al.(2020)]{geirhos2020shortcut}
+R.~Geirhos, J.-H. Jacobsen, C.~Michaelis, R.~Zemel, W.~Brendel, M.~Bethge, and F.~A. Wichmann.
+\newblock Shortcut learning in deep neural networks.
+\newblock \emph{Nature Machine Intelligence}, 2(11):665--673, 2020.
+
+\bibitem[Hendrycks and Dietterich(2019)]{hendrycks2019benchmarking}
+D.~Hendrycks and T.~Dietterich.
+\newblock Benchmarking neural network robustness to common corruptions and perturbations.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2019.
+
+\bibitem[InsightFace()]{insightface}
+InsightFace: an open-source 2D and 3D deep face analysis library.
+\newblock \url{https://github.com/deepinsight/insightface}.
+
+\bibitem[Loshchilov and Hutter(2019)]{loshchilov2019adamw}
+I.~Loshchilov and F.~Hutter.
+\newblock Decoupled weight decay regularization.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2019.
+
+\bibitem[Rombach et~al.(2022)]{rombach2022ldm}
+R.~Rombach, A.~Blattmann, D.~Lorenz, P.~Esser, and B.~Ommer.
+\newblock High-resolution image synthesis with latent diffusion models.
+\newblock In \emph{IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)}, 2022.
+
+\bibitem[R{\"o}ssler et~al.(2019)]{rossler2019faceforensics}
+A.~R{\"o}ssler, D.~Cozzolino, L.~Verdoliva, C.~Riess, J.~Thies, and M.~Nie{\ss}ner.
+\newblock {FaceForensics++}: Learning to detect manipulated facial images.
+\newblock In \emph{IEEE/CVF International Conference on Computer Vision (ICCV)}, 2019.
+
+\bibitem[Rothe et~al.(2018)]{rothe2018imdbwiki}
+R.~Rothe, R.~Timofte, and L.~Van~Gool.
+\newblock Deep expectation of real and apparent age from a single image without facial landmarks.
+\newblock \emph{International Journal of Computer Vision}, 126(2--4):144--157, 2018.
+
+\bibitem[Song et~al.(2023)]{song2023dff}
+H.~Song, S.~Huang, Y.~Dong, and W.-W. Tu.
+\newblock Robustness and generalizability of deepfake detection: A study with diffusion models.
+\newblock \emph{arXiv preprint arXiv:2309.02218}, 2023.
+
+\bibitem[Tan and Le(2019)]{tan2019efficientnet}
+M.~Tan and Q.~V. Le.
+\newblock {EfficientNet}: Rethinking model scaling for convolutional neural networks.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2019.
+
+\bibitem[Wang et~al.(2020)]{wang2020cnn}
+S.-Y. Wang, O.~Wang, R.~Zhang, A.~Owens, and A.~A. Efros.
+\newblock {CNN}-generated images are surprisingly easy to spot\ldots\ for now.
+\newblock In \emph{IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)}, 2020.
+
+\end{thebibliography}
+
+\appendix
+
+\section{Per-corruption augmentation results}
+\label{app:aug}
+
+\begin{table}[h]
+  \caption{Mean AUROC over the five severities of each corruption, baseline $\rightarrow$ augmented (mean over 3 seeds).}
+  \label{tab:aug_per}
+  \centering
+  \scriptsize
+  \setlength{\tabcolsep}{3pt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{llcccccc}
+    \toprule
+    Detector & Variant & JPEG & Downscale & Center crop & Blur & Brightness & Noise \\
+    \midrule
+    \fs & plain      & 0.919 $\rightarrow$ 0.945 & 0.936 $\rightarrow$ 0.950 & 0.955 $\rightarrow$ 0.967 & 0.900 $\rightarrow$ 0.924 & 0.948 $\rightarrow$ 0.969 & 0.866 $\rightarrow$ 0.905 \\
+    \fs & harmonized & 0.940 $\rightarrow$ 0.944 & 0.889 $\rightarrow$ 0.913 & 0.950 $\rightarrow$ 0.952 & 0.819 $\rightarrow$ 0.879 & 0.935 $\rightarrow$ 0.957 & 0.880 $\rightarrow$ 0.904 \\
+    \tti & plain      & 0.996 $\rightarrow$ 1.000 & 0.989 $\rightarrow$ 0.998 & 0.997 $\rightarrow$ 0.999 & 0.988 $\rightarrow$ 0.998 & 0.997 $\rightarrow$ 0.999 & 0.970 $\rightarrow$ 0.995 \\
+    \tti & harmonized & 0.997 $\rightarrow$ 0.999 & 0.995 $\rightarrow$ 0.999 & 0.997 $\rightarrow$ 0.999 & 0.990 $\rightarrow$ 0.998 & 0.997 $\rightarrow$ 0.998 & 0.971 $\rightarrow$ 0.994 \\
+    \cmb & plain      & 0.929 $\rightarrow$ 0.958 & 0.944 $\rightarrow$ 0.955 & 0.967 $\rightarrow$ 0.977 & 0.926 $\rightarrow$ 0.938 & 0.960 $\rightarrow$ 0.976 & 0.849 $\rightarrow$ 0.892 \\
+    \cmb & harmonized & 0.937 $\rightarrow$ 0.952 & 0.901 $\rightarrow$ 0.939 & 0.965 $\rightarrow$ 0.970 & 0.866 $\rightarrow$ 0.910 & 0.945 $\rightarrow$ 0.965 & 0.856 $\rightarrow$ 0.905 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\section{Error analysis figures}
+\label{app:errors}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{figures/errors_by_condition_fpr.png}\\[4pt]
+  \includegraphics[width=\textwidth]{figures/errors_by_condition_fnr.png}
+  \caption{Change in false-positive rate (top) and false-negative rate (bottom) relative to clean data at each corruption level, for every model (mean over seeds).}
+  \label{fig:err_cond}
+\end{figure}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{figures/errors_by_property.png}
+  \caption{False-positive rate on clean real test photos by image property (file format, grayscale, image size, aspect ratio, year taken), mean $\pm$ std over 3 seeds; $n$ = real test photos per group.}
+  \label{fig:err_prop}
+\end{figure}
+
+\section{Implementation and reproducibility details}
+\label{app:impl}
+
+All logic lives in a Python package (\texttt{src/}) with configuration files and committed split manifests (relative paths only). Seeds are set for Python, NumPy, PyTorch and DataLoader workers, and deterministic algorithms are enabled. Every run stores its resolved configuration, device information, metrics, predictions and figures. Each run's folder name records timestamp, seed and user, so runs never overwrite each other. Unit tests (37) run on synthetic data. The TPU environment used PyTorch 2.9 with torch\_xla 2.9 in bf16; CPU and GPU runs use a newer pinned PyTorch, which should be noted when comparing numbers across hardware.
+
+\newpage
+\input{checklist.tex}
+
+\end{document}
