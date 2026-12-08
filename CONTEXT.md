@@ -1,4 +1,4 @@
-# CLAUDE.md — project context for coding sessions
+# CONTEXT.md — project context for coding sessions
 
 Read this first in every session. Keep it up to date: tick TODOs, log new decisions and
 assumptions (with dates) as work progresses.
